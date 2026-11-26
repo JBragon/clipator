@@ -1,4 +1,4 @@
-"""Editar um clip com o Claude Code ou o Codex do próprio usuário, numa conversa no terminal dele.
+"""Editar um clip com o Claude Code, o Codex ou o OpenCode do próprio usuário, numa conversa no terminal dele.
 
 Isto fica FORA do núcleo: o motor não chama IA aqui. Ele só prepara a pasta e o pedido,
 abre o terminal do usuário com a CLI interativa e depois lista o que ela gravou. A IA que o
@@ -12,7 +12,7 @@ Como funciona:
 - o comando é uma lista de argumentos, sem shell e sem flags que pulem as permissões:
   quem aprova cada ação é o usuário, no terminal dele;
 - "continuar" retoma a conversa mais recente feita na pasta do clip
-  (claude --continue / codex resume --last, que filtra pela pasta);
+  (claude --continue / codex resume --last / opencode --continue, que filtra pela pasta);
 - o pedido feito no passo 2 vira um lote: um pedido.md por clip e um edicoes-ia/<data-hora>/
   pedido-lote.md na pasta do projeto, com UMA conversa para todos os clips do render.
 """
@@ -33,10 +33,10 @@ from .candidates import texto_do_trecho
 from .models import PedidoIA
 from .workspace import ProjetoWS
 
-Agente = Literal["claude", "codex"]
+Agente = Literal["claude", "codex", "opencode"]
 Modo = Literal["abrir", "continuar"]
-AGENTES: tuple[Agente, ...] = ("claude", "codex")
-NOMES = {"claude": "Claude Code", "codex": "Codex"}
+AGENTES: tuple[Agente, ...] = ("claude", "codex", "opencode")
+NOMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode"}
 PASTA = "edicoes"
 PASTA_LOTE = "edicoes-ia"
 EXT_VIDEO = (".mp4", ".mov", ".webm", ".mkv")
@@ -57,11 +57,13 @@ def _binario(agente: str) -> str | None:
 
 def mcp_registrado(agente: str) -> bool | None:
     """O MCP do Clipator está registrado nessa CLI? None se não deu para saber."""
-    from .instalacao import SECAO_CODEX, _config_codex
+    from .instalacao import SECAO_CODEX, _config_codex, mcp_opencode_registrado
 
     if agente == "codex":
         cfg = _config_codex()
         return cfg.exists() and SECAO_CODEX in cfg.read_text(encoding="utf-8", errors="replace")
+    if agente == "opencode":
+        return mcp_opencode_registrado()
     exe = _binario("claude")
     if not exe:
         return False
@@ -74,7 +76,7 @@ def mcp_registrado(agente: str) -> bool | None:
 
 
 def detectar(com_mcp: bool = True) -> dict[str, dict[str, Any]]:
-    """`com_mcp=False` pula a pergunta à CLI do Claude, que leva segundos, e deixa "mcp" como None."""
+    """`com_mcp=False` pula a consulta ao MCP, que pode levar segundos, e deixa "mcp" como None."""
     out = {}
     for a in AGENTES:
         exe = _binario(a)
@@ -83,13 +85,16 @@ def detectar(com_mcp: bool = True) -> dict[str, dict[str, Any]]:
 
 
 def registrar(agente: str) -> None:
-    from .instalacao import executavel_clipator, registrar_claude, registrar_codex
+    from .instalacao import executavel_clipator, registrar_claude, registrar_codex, registrar_opencode
 
     if agente == "claude":
         if not registrar_claude(executavel_clipator()):
             raise RuntimeError("Claude Code não encontrado.")
     elif agente == "codex":
         registrar_codex(executavel_clipator())
+    elif agente == "opencode":
+        if not registrar_opencode(executavel_clipator()):
+            raise RuntimeError("OpenCode não encontrado.")
     else:
         raise ValueError(agente)
 
@@ -184,6 +189,9 @@ def comando(agente: str, modo: str, frase: str, exe: str | None = None) -> list[
         return [exe, "--continue", frase] if modo == "continuar" else [exe, frase]
     if agente == "codex":
         return [exe, "resume", "--last", frase] if modo == "continuar" else [exe, frase]
+    if agente == "opencode":
+        # O comando raiz aceita --prompt; nada do usuário passa por shell.
+        return [exe, "--continue", "--prompt", frase] if modo == "continuar" else [exe, "--prompt", frase]
     raise ValueError(agente)
 
 

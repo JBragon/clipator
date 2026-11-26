@@ -54,7 +54,7 @@ class ContextoJob:
         fila = self._fila
         outra = fila._usar_outra.setdefault(self.id, threading.Event())
         outra.clear()
-        nome = {"claude": "Claude", "codex": "Codex"}.get(agente, agente)
+        nome = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}.get(agente, agente)
         self.log(f"{nome} sem login: aguardando você entrar (ou escolher a outra IA)")
         fila._atualizar(self.id, aguardando=f"login_{agente}", mensagem=f"aguardando login do {nome}")
         limite = time.monotonic() + fila.tempo_login

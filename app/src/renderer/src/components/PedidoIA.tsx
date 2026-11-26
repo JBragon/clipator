@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { Api } from '../api'
 import { useT } from '../i18n'
+import type { AgenteIA } from '../ponte'
 
 export type InfoAgente = { nome: string; instalado: boolean; mcp: boolean | null }
-export type PedidoIA = { agente: 'claude' | 'codex'; texto: string; abrir_ao_terminar: boolean; enviado?: string | null; erro?: string | null }
+export type PedidoIA = { agente: AgenteIA; texto: string; abrir_ao_terminar: boolean; enviado?: string | null; erro?: string | null }
 
-// Claude Code e Codex instalados neste computador e as sugestões rápidas do motor
+// Claude Code, Codex e OpenCode instalados neste computador e as sugestões rápidas do motor
 // comMcp: pergunta também se o MCP está registrado, o que leva segundos (só quem mostra esse aviso precisa)
 export function useAgentesIA(api: Api, ativo: boolean, comMcp = false): { agentes: Record<string, InfoAgente>; sugestoes: string[]; recarregar(): void } {
   const [agentes, setAgentes] = useState<Record<string, InfoAgente>>({})

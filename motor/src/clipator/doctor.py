@@ -82,7 +82,7 @@ def verificar(workspace: Path | None = None) -> list[dict]:
         else:
             det = "não instalado"
         add(f"IA: {nome}", bool(info["instalado"] and info["logado"] is not False), det, False,
-            "Opcional. Instale o Claude Code ou o Codex e faça login para ranking, títulos e estilos por IA.")
+            "Opcional. Instale o Claude Code, o Codex ou o OpenCode e faça login para ranking, títulos e estilos por IA.")
     if workspace is not None:
         livre = shutil.disk_usage(workspace if workspace.exists() else Path.home()).free / 1e9
         add("Espaço em disco", livre > 10, f"{livre:.0f} GB livres", False, "Vídeos de 4 h ocupam alguns GB; deixe pelo menos 10 GB livres.")

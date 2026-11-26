@@ -12,7 +12,7 @@
   clipator estilos
   clipator arte ACAO CANAL ...               direção de arte do canal (presets, criar, validar, prancha, aprovar…)
   clipator serve                             motor HTTP local para o app
-  clipator mcp [registrar|remover]           servidor MCP (stdio), ou registra no Claude Code e no Codex
+  clipator mcp [registrar|remover]           servidor MCP (stdio), ou registra no Claude Code, Codex e OpenCode
   clipator preparar                          baixa os modelos, o Chrome do HyperFrames e os stickers
   clipator doctor
   clipator desinstalar [--modelos]           tira os registros e componentes (o workspace fica)
@@ -367,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--vigiar-stdin", action="store_true", help="Encerra quando o stdin fecha (usado pelo app)")
     s.set_defaults(fn=cmd_serve)
 
-    s = sub.add_parser("mcp", help="Servidor MCP via stdio, ou registrar/remover no Claude Code e no Codex")
+    s = sub.add_parser("mcp", help="Servidor MCP via stdio, ou registrar/remover no Claude Code, Codex e OpenCode")
     s.add_argument("acao", nargs="?", default="servir", choices=["servir", "registrar", "remover"])
     s.set_defaults(fn=cmd_mcp)
 

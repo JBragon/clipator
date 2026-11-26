@@ -94,6 +94,7 @@ def _isolar_skills(tmp_path, monkeypatch):
     monkeypatch.setenv("CLIPATOR_SKILLS", str(tmp_path / "skills-instaladas"))
     monkeypatch.setenv("CLIPATOR_CLAUDE", str(tmp_path / "sem-claude"))
     monkeypatch.setenv("CLIPATOR_CODEX", str(tmp_path / "sem-codex"))
+    monkeypatch.setenv("CLIPATOR_OPENCODE", str(tmp_path / "sem-opencode"))
     monkeypatch.setenv("CLIPATOR_SONS", str(tmp_path / "sons"))
     monkeypatch.setenv("CLIPATOR_STICKERS", str(tmp_path / "stickers"))  # nunca o pacote do usuário
     monkeypatch.setenv("CLIPATOR_FONTES", str(tmp_path / "fontes-pacote"))  # nem as fontes baixadas dele

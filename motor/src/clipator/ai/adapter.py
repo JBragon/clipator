@@ -3,7 +3,8 @@
 Claude: `claude -p --output-format json --json-schema ... --tools ""`, sem
 `--bare`, para usar a assinatura do usuário (o modo --bare exige
 ANTHROPIC_API_KEY). Codex: `codex exec --output-schema arquivo -o saida -`,
-que reaproveita o login salvo do Codex.
+que reaproveita o login salvo do Codex. OpenCode: `opencode run --format json`,
+que lê o pedido da stdin e devolve um evento JSON por linha (NDJSON).
 
 O parser tolerante de JSON foi adaptado de
 AI-Youtube-Shorts-Generator/shorts_generator/highlights.py (_parse_json_loose),
@@ -44,6 +45,7 @@ _SEM_LOGIN = re.compile(r"failed to authenticate|oauth|not logged in|authenticat
 _DICA_LOGIN = {
     "claude": "O login do Claude Code expirou. Rode claude no terminal e faça /login, ou escolha o Codex em Configurações.",
     "codex": "O Codex está sem login. Rode codex login no terminal, ou escolha o Claude em Configurações.",
+    "opencode": "O OpenCode está sem login. Rode opencode auth login no terminal, ou escolha Claude Code ou Codex em Configurações.",
 }
 
 
@@ -298,6 +300,76 @@ class CodexCLI(AdapterIA):
             return parse_json_loose(texto)
 
 
+def _mensagem_erro_opencode(erro: Any) -> str:
+    if isinstance(erro, dict):
+        for chave in ("message", "error", "detail"):
+            valor = erro.get(chave)
+            if isinstance(valor, str) and valor.strip():
+                return valor.strip()
+        return json.dumps(erro, ensure_ascii=False)[:500]
+    return str(erro or "erro sem mensagem")
+
+
+@dataclass
+class OpenCodeCLI(AdapterIA):
+    """`opencode run --format json`: NDJSON, sem evento de resultado.
+
+    O comando lê o pedido da stdin (nada de prompt na linha de comando) e o fim
+    vem do código de saída. Erro aparece como evento `error`; texto como eventos
+    `text` (e `reasoning`, quando o modelo pensa em voz alta).
+    """
+
+    nome: str = "opencode"
+    binario: str = "opencode"
+    modelo: str | None = None
+
+    def disponivel(self) -> bool:
+        return shutil.which(self.binario) is not None
+
+    def run_json(self, prompt: str, schema: dict, cancelar: threading.Event | None = None,
+                 ao_evento: AoEvento | None = None) -> Any:
+        cmd = [self.binario, "run", "--format", "json"]
+        if self.modelo:
+            cmd += ["--model", self.modelo]
+        pedido = (f"{prompt}\n\nResponda somente com JSON válido, sem texto antes nem depois, "
+                  f"seguindo exatamente este schema: {json.dumps(schema, ensure_ascii=False)}")
+        partes: list[str] = []
+        erros: list[str] = []
+
+        def linha(t: str) -> None:
+            try:
+                ev = json.loads(t)
+            except json.JSONDecodeError:
+                return
+            if not isinstance(ev, dict):
+                return
+            tipo = ev.get("type")
+            if tipo in ("text", "reasoning"):
+                parte = ev.get("part")
+                texto = str(parte.get("text") or "") if isinstance(parte, dict) else ""
+                if texto and tipo == "text":
+                    partes.append(texto)
+                if texto and ao_evento is not None:
+                    ao_evento("pensando" if tipo == "reasoning" else "texto", texto)
+            elif tipo == "error":
+                erros.append(_mensagem_erro_opencode(ev.get("error")))
+            elif tipo == "retry" and ao_evento is not None:
+                tentativa = ev.get("attempt", "?")
+                ao_evento("aviso", f"o OpenCode vai tentar de novo (tentativa {tentativa})")
+            elif tipo == "background_wait" and ao_evento is not None:
+                ao_evento("aviso", "o OpenCode está esperando trabalhos em segundo plano")
+
+        out = _rodar_linhas(cmd, pedido, self.timeout, cancelar, linha, nome=self.nome)
+        if erros:
+            mensagem = " | ".join(erros)
+            _checar_login(self.nome, mensagem)
+            raise ErroIA(f"OpenCode devolveu erro: {mensagem[:500]}")
+        texto = "".join(partes)
+        if not texto.strip():
+            raise ErroIA(f"O OpenCode não devolveu texto JSON: {out.strip()[-300:]}")
+        return parse_json_loose(texto)
+
+
 def _schema_estrito(schema: Any) -> Any:
     """O Codex (Structured Outputs da OpenAI) exige additionalProperties: false e todos os campos em required."""
     if isinstance(schema, dict):
@@ -316,10 +388,12 @@ def adaptador(nome: str, timeout: int = 600) -> AdapterIA:
         return ClaudeCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_CLAUDE", "claude"))
     if nome == "codex":
         return CodexCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_CODEX", "codex"))
+    if nome == "opencode":
+        return OpenCodeCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_OPENCODE", "opencode"))
     return AdapterIA()
 
 
-_NOMES = {"claude": "Claude", "codex": "Codex"}
+_NOMES = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 
 
 class AdapterComReserva(AdapterIA):
@@ -391,7 +465,7 @@ def _binario(nome: str) -> str | None:
 
 
 def logado_na_cli(nome: str) -> bool | None:
-    """Só o status do login (claude auth status / codex login status); None se não deu para saber."""
+    """Só o status do login (claude/codex/opencode); None se não deu para saber."""
     exe = _binario(nome)
     if not exe:
         return False
@@ -402,6 +476,14 @@ def logado_na_cli(nome: str) -> bool | None:
         if nome == "codex":
             r = subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=20)
             return r.returncode == 0 and "not logged" not in (r.stdout + r.stderr).lower()
+        if nome == "opencode":
+            r = subprocess.run([exe, "auth", "list", "--format", "json"], capture_output=True, text=True, timeout=20)
+            if r.returncode != 0:
+                return None
+            dados = json.loads(r.stdout or "[]")
+            if not isinstance(dados, list):
+                return None
+            return any(isinstance(x, dict) and x.get("connections") for x in dados)
     except Exception:
         return None
     return None
@@ -412,7 +494,7 @@ def abrir_login(nome: str) -> None:
     exe = _binario(nome)
     if not exe:
         raise ErroIA(f"{_NOMES.get(nome, nome)} não está instalado.")
-    args = [exe, "auth", "login"] if nome == "claude" else [exe, "login"]
+    args = [exe, "login"] if nome == "codex" else [exe, "auth", "login"]
     if sys.platform == "win32":
         subprocess.Popen(["cmd", "/c", subprocess.list2cmdline(args) + " & pause"],
                          creationflags=subprocess.CREATE_NEW_CONSOLE)

@@ -214,7 +214,7 @@ def criar_app(servico: Servico | None = None, token: str | None = None) -> FastA
     @app.post("/api/agentes/{nome}/login", dependencies=dep)
     def login_agente(nome: str) -> dict:
         """Abre o login da CLI num terminal; o job que espera o login continua sozinho depois."""
-        if nome not in ("claude", "codex"):
+        if nome not in ("claude", "codex", "opencode"):
             raise HTTPException(404, "IA desconhecida")
         try:
             abrir_login(nome)
@@ -734,7 +734,7 @@ def criar_app(servico: Servico | None = None, token: str | None = None) -> FastA
     @app.post("/api/canais/{canal}/projetos/{projeto}/clips/{clip_id}/editar-ia", dependencies=dep)
     def editar_ia(canal: str, projeto: str, clip_id: str, dados: PedidoEdicao) -> dict:
         if dados.agente not in edicao_ia.AGENTES or dados.modo not in ("abrir", "continuar"):
-            raise HTTPException(400, "Escolha Claude Code ou Codex e o modo abrir ou continuar")
+            raise HTTPException(400, "Escolha Claude Code, Codex ou OpenCode e o modo abrir ou continuar")
         try:
             return edicao_ia.abrir(proj(canal, projeto), clip_id, dados.agente, dados.modo, dados.pedido,
                                    lancar=dados.destino != "app")
@@ -744,7 +744,7 @@ def criar_app(servico: Servico | None = None, token: str | None = None) -> FastA
     @app.post("/api/canais/{canal}/projetos/{projeto}/pedido-ia", dependencies=dep)
     def pedido_ia_lote(canal: str, projeto: str, dados: PedidoLote) -> dict:
         if dados.agente not in edicao_ia.AGENTES or dados.modo not in ("abrir", "continuar"):
-            raise HTTPException(400, "Escolha Claude Code ou Codex e o modo abrir ou continuar")
+            raise HTTPException(400, "Escolha Claude Code, Codex ou OpenCode e o modo abrir ou continuar")
         try:
             return edicao_ia.abrir_lote(proj(canal, projeto), dados.clips, dados.agente, dados.modo,
                                         lancar=dados.destino != "app")

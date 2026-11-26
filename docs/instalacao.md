@@ -34,7 +34,7 @@ Se o GitHub estiver bloqueado na sua rede, baixe o repositório de outro jeito (
 5. Instala o HyperFrames em `~/.clipator/hyperframes`.
 6. Cria o workspace em `~/Clipator`, com um canal de exemplo.
 7. Roda `clipator preparar`, que baixa o modelo de transcrição certo para o seu hardware, o modelo de rosto e o Chrome do HyperFrames. Depois disso, o Clipator funciona offline.
-8. Se você não tiver o Claude Code nem o Codex, oferece instalar o Claude Code (ou o Codex). Depois registra o servidor MCP nos dois com `clipator mcp registrar`.
+8. Se você não tiver Claude Code, Codex nem OpenCode, oferece instalar um deles. Depois registra o servidor MCP nos três com `clipator mcp registrar`.
 9. Baixa e instala o app de desktop da última release do GitHub, se houver uma. Se essa versão já estiver instalada, pula o download. No Mac, o app vai para `/Applications` (ou `~/Applications`, sem permissão); no Linux, para `~/.local/bin/clipator-app`, com uma entrada no menu de aplicativos.
 10. Roda `clipator doctor`.
 
@@ -44,21 +44,22 @@ Rodar o script de novo atualiza o motor e conserta o que estiver faltando.
 
 | Bash | PowerShell | O que faz |
 | --- | --- | --- |
-| `--sim` | `-Sim` | Não pergunta nada. Também não instala o Claude Code nem o Codex, só registra o MCP nos que já existem |
+| `--sim` | `-Sim` | Não pergunta nada. Também não instala Claude Code, Codex nem OpenCode, só registra o MCP nos que já existem |
 | `--sem-app` | `-SemApp` | Não baixa o app de desktop |
 | `--reinstalar-app` | `-ReinstalarApp` | Baixa e instala o app de novo, mesmo que a versão seja a mesma |
 | `--sem-hyperframes` | `-SemHyperFrames` | Não instala o Node.js nem o HyperFrames. Os estilos animados saem com a legenda simples |
 | `--sem-modelos` | `-SemModelos` | Não baixa os modelos agora. Eles vêm no primeiro uso |
-| `--sem-ia` | `-SemIA` | Não mexe no Claude Code nem no Codex |
+| `--sem-ia` | `-SemIA` | Não mexe em Claude Code, Codex nem OpenCode |
+| `--desinstalar` | `-Desinstalar` | Tira registros e componentes, inclusive o MCP do OpenCode |
 
-Pelo `irm | iex` não dá para passar opções. Use as variáveis equivalentes antes do comando: `$env:CLIPATOR_SIM = "1"`, `CLIPATOR_SEM_APP`, `CLIPATOR_SEM_HYPERFRAMES`, `CLIPATOR_SEM_MODELOS` e `CLIPATOR_SEM_IA`. A variável `CLIPATOR_FONTE` troca a origem do motor, por exemplo para uma branch, e `CLIPATOR_WORKSPACE` troca a pasta do workspace.
+Pelo `irm | iex` não dá para passar opções. Use as variáveis equivalentes antes do comando: `$env:CLIPATOR_SIM = "1"`, `CLIPATOR_SEM_APP`, `CLIPATOR_SEM_HYPERFRAMES`, `CLIPATOR_SEM_MODELOS` e `CLIPATOR_SEM_IA`. A variável `CLIPATOR_FONTE` troca a origem do motor, por exemplo para uma branch, `CLIPATOR_WORKSPACE` troca a pasta do workspace e `CLIPATOR_OPENCODE` aponta o binário do OpenCode quando ele não está no PATH.
 
 ## Comandos de manutenção
 
 ```bash
 clipator doctor                 # confere tudo e diz o que falta
 clipator preparar               # baixa de novo os modelos e o Chrome do HyperFrames
-clipator mcp registrar          # registra o MCP no Claude Code e no Codex
+clipator mcp registrar          # registra o MCP no Claude Code, Codex e OpenCode
 clipator mcp remover            # tira o registro
 clipator desinstalar            # tira o MCP, o HyperFrames e o Node.js do Clipator (--modelos apaga os modelos)
 uv tool uninstall clipator      # tira o próprio comando

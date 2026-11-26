@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { Api, Clip } from '../api'
 import { useT } from '../i18n'
-import { ponte, type AgenteIA, type Decisao, type EventoChat, type InfoChat, type InfoSessao } from '../ponte'
+import { AGENTES_IA, NOMES_AGENTES, NOMES_AGENTES_CURTOS, ponte, type AgenteIA, type Decisao, type EventoChat, type InfoChat, type InfoSessao } from '../ponte'
 import { Markdown } from './Markdown'
 
 // O que abrir: a conversa de um clip (pasta do clip) ou a do lote do passo 2 (pasta do projeto)
@@ -76,7 +76,7 @@ export function PainelConversa(props: {
   const [modo, setModo] = useState<ModoPainel>(modoPainel)
   const [terminais, setTerminais] = useState<InfoSessao[]>([])
   const [chats, setChats] = useState<InfoChat[]>([])
-  const [disp, setDisp] = useState<Record<AgenteIA, boolean>>({ claude: false, codex: false })
+  const [disp, setDisp] = useState<Record<AgenteIA, boolean>>({ claude: false, codex: false, opencode: false })
   const [agente, setAgente] = useState<AgenteIA>('claude')
   const [modelo, setModelo] = useState('')
   const [alvoSel, setAlvoSel] = useState('')
@@ -103,7 +103,7 @@ export function PainelConversa(props: {
     if (!ponte.ia) return
     void ponte.ia.disponivel().then((d) => {
       setDisp(d)
-      setAgente((a) => (d[a] ? a : d.claude ? 'claude' : d.codex ? 'codex' : a))
+      setAgente((a) => (d[a] ? a : AGENTES_IA.find((x) => d[x]) ?? a))
     })
     recarregar()
     const tirar = [ponte.ia.aoSair(() => recarregar()), ponte.chat?.aoEvento((_id, e) => (e.tipo === 'saiu' || e.tipo === 'ocupado') && recarregar())]
@@ -218,12 +218,12 @@ export function PainelConversa(props: {
             setAgente(e.target.value as AgenteIA)
             setModelo('')
           }} aria-label={t.agenteIA}>
-            {(['claude', 'codex'] as const).map((a) => (
-              <option key={a} value={a} disabled={!!ponte.ia && !disp[a]}>{a === 'claude' ? 'Claude Code' : 'Codex'}{ponte.ia && !disp[a] ? ` (${t.naoInstalado})` : ''}</option>
+            {AGENTES_IA.map((a) => (
+              <option key={a} value={a} disabled={!!ponte.ia && !disp[a]}>{NOMES_AGENTES[a]}{ponte.ia && !disp[a] ? ` (${t.naoInstalado})` : ''}</option>
             ))}
           </select>
           {modo === 'chat' && ponte.chat && (
-            <select value={modelo} onChange={(e) => setModelo(e.target.value)} aria-label={t.modelo} title={t.modeloDica}>
+            <select value={modelo} onChange={(e) => setModelo(e.target.value)} aria-label={t.modelo} title={agente === 'opencode' ? t.modeloOpenCodeDica : t.modeloDica} disabled={agente === 'opencode'}>
               <option value="">{t.modeloPadrao}</option>
               {modelos.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
@@ -243,7 +243,7 @@ export function PainelConversa(props: {
           <select value={ativa ?? ''} onChange={(e) => setAtiva(e.target.value)} aria-label={t.conversas}>
             {sessoes.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.viva ? '●' : '○'} {s.agente === 'claude' ? 'Claude' : 'Codex'} · {s.titulo} · {new Date(s.criada).toLocaleTimeString()}
+                {s.viva ? '●' : '○'} {NOMES_AGENTES_CURTOS[s.agente]} · {s.titulo} · {new Date(s.criada).toLocaleTimeString()}
               </option>
             ))}
           </select>
@@ -408,7 +408,7 @@ function ChatIA(props: { info: InfoChat }): React.JSX.Element {
         const el = e.currentTarget
         colado.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
       }}>
-        {itens.map((it) => <ItemChat key={`${it.k}:${it.id}`} it={it} chatId={info.id} />)}
+        {itens.map((it) => <ItemChat key={`${it.k}:${it.id}`} it={it} chatId={info.id} agente={info.agente} />)}
         {ocupado && <div className="chat-trabalhando"><span className="pontos"><i /><i /><i /></span> {t.trabalhando}</div>}
         {!viva && <div className="chat-aviso">{t.conversaEncerrada}</div>}
       </div>
@@ -434,7 +434,7 @@ function ChatIA(props: { info: InfoChat }): React.JSX.Element {
             }
           }} />
         <div className="linha">
-          <span className="dica">{info.agente === 'claude' ? 'Claude Code' : 'Codex'}{modelo ? ` · ${modelo}` : ''}</span>
+          <span className="dica">{NOMES_AGENTES[info.agente]}{modelo ? ` · ${modelo}` : ''}</span>
           <span className="espaco" style={{ flex: 1 }} />
           {ocupado && <button onClick={() => void ponte.chat?.interromper(info.id)} title={t.pararRespostaDica}>■ {t.parar}</button>}
           <button className="primario" disabled={!viva || !texto.trim()} onClick={enviar}>{t.enviar}</button>
@@ -444,19 +444,24 @@ function ChatIA(props: { info: InfoChat }): React.JSX.Element {
   )
 }
 
-function ItemChat(props: { it: Item; chatId: string }): React.JSX.Element | null {
-  const { it, chatId } = props
+function TextoSimples({ texto }: { texto: string }): React.JSX.Element {
+  return <pre style={{ margin: 0, font: 'inherit', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{texto}</pre>
+}
+
+function ItemChat(props: { it: Item; chatId: string; agente: AgenteIA }): React.JSX.Element | null {
+  const { it, chatId, agente } = props
   const t = useT()
+  const texto = (s: string) => agente === 'opencode' ? <TextoSimples texto={s} /> : <Markdown texto={s} />
   switch (it.k) {
     case 'usuario':
       return <div className="msg msg-usuario">{it.texto}</div>
     case 'texto':
-      return it.texto.trim() ? <div className="msg msg-ia"><Markdown texto={it.texto} /></div> : null
+      return it.texto.trim() ? <div className="msg msg-ia">{texto(it.texto)}</div> : null
     case 'pensando':
       return it.texto.trim() ? (
         <details className="msg-pensando">
           <summary>💭 {t.pensamento}</summary>
-          <div className="dica"><Markdown texto={it.texto} /></div>
+          <div className="dica">{texto(it.texto)}</div>
         </details>
       ) : null
     case 'ferramenta':

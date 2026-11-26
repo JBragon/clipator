@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Api, Job } from '../api'
 import { useT } from '../i18n'
-import { noElectron, ponte } from '../ponte'
+import { NOMES_AGENTES, noElectron, ponte } from '../ponte'
 import type { Navegadores } from './AvisoCookies'
 import { useContaYoutube } from './ContaYoutube'
 import { ModoRemoto } from './ModoRemoto'
@@ -95,7 +95,7 @@ export function Configuracoes(props: { api: Api; config: Config; salvar(c: Parti
         {agentes &&
           Object.entries(agentes).map(([nome, a]) => (
             <div key={nome} className="agente">
-              <strong>{nome === 'codex' ? 'Codex' : 'Claude Code'}</strong>
+              <strong>{NOMES_AGENTES[nome as keyof typeof NOMES_AGENTES] ?? nome}</strong>
               <span style={{ color: a.instalado && a.logado !== false ? 'var(--ok)' : 'var(--texto-2)' }}>
                 {a.instalado ? `${a.versao ?? t.instalado}${a.logado === true ? ` · ${t.logado}` : a.logado === false ? ` · ${t.naoLogado}` : ''}` : t.naoInstalado}
               </span>
@@ -104,8 +104,9 @@ export function Configuracoes(props: { api: Api; config: Config; salvar(c: Parti
         <label className="campo">
           {t.iaRanking}
           <select value={ia.ranking} onChange={(e) => void salvar({ ia: { ...ia, ranking: e.target.value } })}>
-            <option value="claude">Claude Code</option>
-            <option value="codex">Codex</option>
+            <option value="claude">{NOMES_AGENTES.claude}</option>
+            <option value="codex">{NOMES_AGENTES.codex}</option>
+            <option value="opencode">{NOMES_AGENTES.opencode}</option>
             <option value="nenhum">{t.nenhuma}</option>
           </select>
         </label>

@@ -4,7 +4,7 @@ O install.sh e o install.ps1 cuidam do que é do sistema (uv, FFmpeg, Deno,
 Node.js) e chamam estes comandos para o resto:
 
   clipator preparar          baixa o modelo de transcrição, o de rosto e o Chrome do HyperFrames
-  clipator mcp registrar     registra o MCP no Claude Code e no Codex
+  clipator mcp registrar     registra o MCP no Claude Code, no Codex e no OpenCode
   clipator desinstalar       desfaz tudo isso, sem tocar no workspace
 """
 
@@ -86,7 +86,7 @@ def preparar(log: Log = print, whisper: bool = True, rosto: bool = True, navegad
     return erros
 
 
-# ---- MCP no Claude Code e no Codex ------------------------------------------
+# ---- MCP no Claude Code, no Codex e no OpenCode ------------------------------
 def _config_codex() -> Path:
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
 
@@ -160,6 +160,180 @@ def remover_claude() -> bool:
     return r.returncode == 0
 
 
+def _opencode() -> str | None:
+    return shutil.which(os.environ.get("CLIPATOR_OPENCODE", "opencode"))
+
+
+def _config_opencode() -> Path:
+    """Arquivo global do OpenCode: OPENCODE_CONFIG_DIR já é a pasta; XDG_CONFIG_HOME ganha /opencode."""
+    if os.environ.get("OPENCODE_CONFIG_DIR"):
+        base = Path(os.environ["OPENCODE_CONFIG_DIR"]).expanduser()
+    elif os.environ.get("XDG_CONFIG_HOME"):
+        base = Path(os.environ["XDG_CONFIG_HOME"]).expanduser() / "opencode"
+    else:
+        base = Path.home() / ".config" / "opencode"
+    for nome in ("opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"):
+        candidato = base / nome
+        if candidato.is_file():
+            return candidato
+    return base / "opencode.json"
+
+
+def registrar_opencode(clipator: str | None = None, workspace: str | None = None) -> Path | None:
+    exe = _opencode()
+    if not exe:
+        return None
+    cmd = [exe, "mcp", "add", "--global", "clipator", "--", clipator or executavel_clipator(), *_args_mcp(workspace)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip() or "opencode mcp add falhou")
+    return _config_opencode()
+
+
+def _estado_json(texto: str, pos: int) -> tuple[int, bool]:
+    """Profundidade antes de pos e se pos está fora de string/comentário (JSONC)."""
+    nivel = 0
+    i = 0
+    while i < pos:
+        c = texto[i]
+        if c == '"':
+            i += 1
+            while i < len(texto):
+                if texto[i] == "\\":
+                    i += 2
+                    continue
+                if texto[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            if i > pos:
+                return nivel, False
+            continue
+        if texto.startswith("//", i):
+            salto = texto.find("\n", i)
+            fim = len(texto) if salto < 0 else salto + 1
+            if pos < fim:
+                return nivel, False
+            i = fim
+            continue
+        if texto.startswith("/*", i):
+            salto = texto.find("*/", i + 2)
+            fim = len(texto) if salto < 0 else salto + 2
+            if pos < fim:
+                return nivel, False
+            i = fim
+            continue
+        if c in "{[":
+            nivel += 1
+        elif c in "}]":
+            nivel -= 1
+        i += 1
+    return nivel, True
+
+
+def _fecha_objeto(texto: str, abertura: int, limite: int) -> int | None:
+    """Posição depois do `}` que fecha o objeto aberto em abertura."""
+    nivel = 0
+    i = abertura
+    while i < limite:
+        c = texto[i]
+        if c == '"':
+            i += 1
+            while i < limite:
+                if texto[i] == "\\":
+                    i += 2
+                    continue
+                if texto[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if texto.startswith("//", i):
+            salto = texto.find("\n", i, limite)
+            i = limite if salto < 0 else salto + 1
+            continue
+        if texto.startswith("/*", i):
+            salto = texto.find("*/", i + 2, limite)
+            i = limite if salto < 0 else salto + 2
+            continue
+        if c == "{":
+            nivel += 1
+        elif c == "}":
+            nivel -= 1
+            if nivel == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _objeto_jsonc(texto: str, chave: str, pai: tuple[int, int, int] | None = None) -> tuple[int, int, int] | None:
+    """Acha filho direto: (início da chave, `{`, depois do `}`). Ignora strings e comentários."""
+    if pai:
+        inicio, fim = pai[1] + 1, pai[2] - 1
+        esperado = _estado_json(texto, pai[1])[0] + 1
+    else:
+        inicio, fim = 0, len(texto)
+        esperado = _estado_json(texto, 0)[0] + 1
+    padrao = re.compile(r'"' + re.escape(chave) + r'"\s*:\s*\{')
+    for m in padrao.finditer(texto, inicio, fim):
+        nivel, seguro = _estado_json(texto, m.start())
+        if not seguro or nivel != esperado:
+            continue
+        abertura = texto.index("{", m.end() - 1)
+        fechamento = _fecha_objeto(texto, abertura, fim)
+        if fechamento is not None:
+            return m.start(), abertura, fechamento
+    return None
+
+
+def _servidores_opencode(texto: str) -> tuple[int, int, int] | None:
+    mcp = _objeto_jsonc(texto, "mcp")
+    return _objeto_jsonc(texto, "servers", mcp) if mcp else None
+
+
+def mcp_opencode_registrado() -> bool:
+    cfg = _config_opencode()
+    if not cfg.is_file():
+        return False
+    texto = cfg.read_text(encoding="utf-8", errors="replace")
+    servidores = _servidores_opencode(texto)
+    return bool(servidores and _objeto_jsonc(texto, "clipator", servidores))
+
+
+def _remover_chave_jsonc(texto: str, chave: str, caminho: tuple[str, ...] = ()) -> str:
+    """Tira uma entrada `{ ... }` de um caminho de JSON/JSONC, mantendo o resto do texto."""
+    pai: tuple[int, int, int] | None = None
+    for parte in caminho:
+        pai = _objeto_jsonc(texto, parte, pai)
+        if pai is None:
+            return texto
+    alvo = _objeto_jsonc(texto, chave, pai)
+    if alvo is None:
+        return texto
+    ini, _, fim = alvo
+    antes, depois = texto[:ini], texto[fim:]
+    r = antes.rstrip()
+    if r.endswith(","):
+        corte = len(r) - 1
+        antes = antes[:corte] + antes[corte + 1:]
+    espacos = len(depois) - len(depois.lstrip())
+    if depois.lstrip().startswith(","):
+        depois = depois[:espacos] + depois[espacos + 1:]
+    return antes + depois
+
+
+def remover_opencode() -> bool:
+    cfg = _config_opencode()
+    if not cfg.is_file():
+        return False
+    antes = cfg.read_text(encoding="utf-8", errors="replace")
+    depois = _remover_chave_jsonc(antes, "clipator", ("mcp", "servers"))
+    if depois == antes:
+        return False
+    cfg.write_text(depois.rstrip() + "\n", encoding="utf-8")
+    return True
+
+
 def registrar_mcp(log: Log = print, workspace: str | None = None) -> list[str]:
     erros = []
     exe = executavel_clipator()
@@ -177,6 +351,14 @@ def registrar_mcp(log: Log = print, workspace: str | None = None) -> list[str]:
             erros.append(f"Codex: {exc}")
     else:
         log("Codex não encontrado: pulei o registro nele.")
+    if _opencode():
+        try:
+            cfg = registrar_opencode(exe, workspace)
+            log(f"MCP registrado no OpenCode em {cfg}.")
+        except Exception as exc:
+            erros.append(f"OpenCode: {exc}")
+    else:
+        log("OpenCode não encontrado: pulei o registro nele.")
     return erros
 
 
@@ -185,6 +367,8 @@ def remover_mcp(log: Log = print) -> None:
         log("MCP removido do Claude Code.")
     if remover_codex():
         log("MCP removido do Codex.")
+    if remover_opencode():
+        log("MCP removido do OpenCode.")
 
 
 # ---- desinstalar --------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hms, proj, type Api, type Candidato, type Clip, type Estilo, type Job, type Transcricao } from '../api'
 import { useT } from '../i18n'
-import { ponte } from '../ponte'
+import { ponte, type AgenteIA } from '../ponte'
 import { Thumbs } from './Thumbs'
 import { ProgressoJob } from './BarraProgresso'
 import { GradeCandidatos, type Capitulo } from './GradeCandidatos'
@@ -177,7 +177,7 @@ export function ProjetoView(props: Props): React.JSX.Element {
     for (const j of prontos) {
       if (jobsVistos.current.has(j.id)) continue
       jobsVistos.current.add(j.id)
-      const conversas = (j.resultado?.conversas_ia ?? []) as { agente: 'claude' | 'codex'; lote: string; clips: string[] }[]
+      const conversas = (j.resultado?.conversas_ia ?? []) as { agente: AgenteIA; lote: string; clips: string[] }[]
       for (const c of conversas) {
         conversar({ alvo: { tipo: 'lote', clips: c.clips, lote: c.lote }, agente: c.agente, modo: 'abrir', externo: !ponte.ia })
           .then(() => setAvisoConversa(t.conversaPronta(c.clips.length)), (e) => setAvisoConversa(e instanceof Error ? e.message : String(e)))

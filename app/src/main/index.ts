@@ -324,7 +324,11 @@ ipcMain.handle('atualizacao:instalar', async () => {
 const enviar = (canal: string, ...args: unknown[]): void => {
   if (janela && !janela.isDestroyed()) janela.webContents.send(canal, ...args)
 }
-ipcMain.handle('ia:disponivel', () => ({ claude: !!terminal.resolverCli('claude'), codex: !!terminal.resolverCli('codex') }))
+ipcMain.handle('ia:disponivel', () => ({
+  claude: !!terminal.resolverCli('claude'),
+  codex: !!terminal.resolverCli('codex'),
+  opencode: !!terminal.resolverCli('opencode')
+}))
 ipcMain.handle('ia:abrir', (_e, p: terminal.PedidoSessao, cols: number, rows: number) =>
   terminal.abrirSessao(p, info.workspace, cols, rows, (id, d, n) => enviar('ia:dados', id, d, n), (id, c) => enviar('ia:saiu', id, c)))
 ipcMain.handle('ia:listar', () => terminal.listarSessoes())

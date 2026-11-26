@@ -4,7 +4,7 @@ Nov 1, 2026 · @Jordan Bragon
 
 ## Visão e princípios
 
-O Clipator é um app local, open-source e gratuito que transforma um vídeo longo (link ou upload) em clips curtos ou médios, com o usuário escolhendo os cortes e o estilo. O único custo opcional é a IA (Claude ou Codex) usada pelo próprio usuário, e mesmo ela entra só onde as ferramentas locais não resolvem.
+O Clipator é um app local, open-source e gratuito que transforma um vídeo longo (link ou upload) em clips curtos ou médios, com o usuário escolhendo os cortes e o estilo. O único custo opcional é a IA (Claude, Codex ou OpenCode) usada pelo próprio usuário, e mesmo ela entra só onde as ferramentas locais não resolvem.
 
 - **Local primeiro:** download, transcrição, análise de áudio, detecção de cenas e rostos, corte e renderização rodam na máquina do usuário.
 - **IA só como juiz:** a IA recebe texto já resumido (trechos candidatos da transcrição), nunca o vídeo, e devolve JSON. Isso deixa cada análise em poucos milhares de tokens.
@@ -22,7 +22,7 @@ O pipeline tem oito etapas, e só a entrada e a seleção dependem do usuário; 
 3. **Transcrição:** faster-whisper gera texto com timestamp por palavra; opcionalmente identifica quem fala (diarização).
 4. **Sinais locais:** em paralelo, calcula energia do áudio, silêncios, velocidade de fala, cortes de cena e posição dos rostos.
 5. **Candidatos:** heurísticas montam janelas entre a duração mínima e a máxima do canal (40 s a 3 min no padrão, o limite do YouTube Shorts) que começam e terminam em frase completa, e dão uma nota a cada uma, preferindo cortes perto da duração-alvo (90 s no padrão).
-6. **Ranking por IA (opcional):** só o texto dos melhores candidatos vai para o Claude ou Codex, que devolve nota, título, gancho e ajuste fino de início e fim.
+6. **Ranking por IA (opcional):** só o texto dos melhores candidatos vai para o Claude, Codex ou OpenCode, que devolve nota, título, gancho e ajuste fino de início e fim.
 7. **Seleção pelo usuário:** lista de candidatos com nota, prévia e transcrição; o usuário marca os que quer, ajusta início e fim na timeline e escolhe formato (short 9:16, quadrado ou 16:9) e estilo. Para cada corte marcado, a IA sugere de 3 a 5 títulos sensacionalistas para escolher ou editar.
 8. **Renderização:** FFmpeg corta, reenquadra seguindo o rosto, aplica zooms, legendas animadas, sons e marca d'água conforme o estilo .md; o usuário revisa a prévia e pode re-renderizar.
 
@@ -44,14 +44,24 @@ A stack recomendada é Python no motor de mídia (onde estão as melhores libs d
 | Rosto e reenquadramento | YuNet do OpenCV (detecção de rosto, modelo MIT) | MediaPipe, depois Haar do OpenCV | YuNet acha rosto pequeno de plano aberto, que o BlazeFace de curto alcance do MediaPipe perde; YOLOv8/Ultralytics é AGPL |
 | Legendas animadas | ASS + libass via FFmpeg | [pycaps](https://pypi.org/project/pycaps-ai/) (MIT, estilo em CSS, usa Chromium) | ASS é rápido e sem navegador; pycaps para estilos mais ricos |
 | Motion graphics e estilos | HyperFrames (Apache 2.0, HTML/CSS para MP4) | [Remotion](https://www.remotion.dev/docs/license/faq) | Remotion não é open source: grátis só até 3 pessoas, então fica fora do núcleo |
-| IA (opcional) | `claude -p` com `--json-schema` ([docs](https://code.claude.com/docs/ja/headless)) | `codex exec --output-schema` ([docs](https://learn.chatgpt.com/docs/non-interactive-mode.md)) | Ambos usam o login salvo da CLI do usuário, ou chave de API |
+| IA (opcional) | `claude -p` com `--json-schema` ([docs](https://code.claude.com/docs/ja/headless)) | `codex exec --output-schema` ([docs](https://learn.chatgpt.com/docs/non-interactive-mode.md)); `opencode run --format json` ([docs](https://opencode.ai/docs/cli)) | Os três usam o login salvo da CLI do usuário. No OpenCode, a saída é NDJSON, sem evento `result`; o fim vem do código de saída |
 | Backend local | FastAPI + fila de jobs simples (SQLite) | Celery/Redis | Um processo só, sem servidor externo |
 | Interface | React + Monaco Editor | — | App de desktop em Electron desde o MVP, como o VS Code; o motor Python roda junto como processo auxiliar |
 | Dados | Pastas + arquivos JSON/YAML/MD, índice SQLite | — | Workspace versionável com git |
 
 O projeto [OpenShorts](https://github.com/mutonby/openshorts) (núcleo MIT) já combina faster-whisper, MediaPipe, YOLOv8, PySceneDetect e FFmpeg, e vale como referência de código; a diferença do Clipator é usar IA mínima, seleção humana e estilos em .md.
 
-Sobre a IA: no Claude Code, o modo `--bare` pula o login OAuth e exige `ANTHROPIC_API_KEY`, então para usar a assinatura do usuário o Clipator chama `claude -p` sem `--bare`. No Codex, `codex exec` reaproveita o login salvo.
+Sobre a IA: no Claude Code, o modo `--bare` pula o login OAuth e exige `ANTHROPIC_API_KEY`, então para usar a assinatura do usuário o Clipator chama `claude -p` sem `--bare`. No Codex, `codex exec` reaproveita o login salvo. No OpenCode, o login é local (`opencode auth login`) e a detecção usa `opencode auth list --format json`; nenhum token entra no núcleo do Clipator.
+
+### OpenCode como terceiro agente (decisão de 25/11/2026)
+
+O OpenCode entra como terceiro backend do **adaptador único** de IA, com os IDs `claude`, `codex` e `opencode` e o nome exibido "OpenCode". Como os outros dois, só recebe texto e devolve JSON validado por schema. O executável pode ser sobrescrito por `CLIPATOR_OPENCODE`, no mesmo modelo de `CLIPATOR_CLAUDE` e `CLIPATOR_CODEX`.
+
+- **Headless:** `opencode run --format json`. A saída é NDJSON, um objeto por linha, e não há evento `result`. O chamador não deve esperar esse evento: considera a resposta pronta quando o processo termina e usa o código de saída para sucesso ou falha.
+- **Chat:** `opencode acp`, cliente ACP v1. O cliente inicia o processo como filho, troca JSON-RPC por stdin/stdout, cria a sessão com `cwd` absoluta e não mexe no servidor do OpenCode. Na retomada, usa `session/list` quando a CLI oferece e guarda o ID em `~/.clipator/chat-opencode.json` como reserva. stdout fica só com o protocolo; o que o processo escrever em stderr fica no log do app. Permissões continuam humanas: o app não passa flags que pulam aprovação.
+- **Login:** local, feito uma vez com `opencode auth login`. O app detecta a conta com `opencode auth list --format json`. Credenciais ficam no OpenCode; o motor nunca recebe, grava ou reenvia token. Nenhuma API paga ou conta do Clipator entra no núcleo.
+- **MCP:** registro global com `opencode mcp add --global clipator -- clipator -w <workspace> mcp`. O resultado em `opencode.json(c)` é `mcp.servers.clipator = {"type":"local","command":["clipator","-w","<workspace>","mcp"]}`. Na remoção, a documentação oficial manda apagar a entrada do config; `opencode mcp remove clipator` não está confirmado nas fontes consultadas. Os instaladores tentam esse comando e, se não houver suporte, fazem edição segura do config com backup. Config JSONC com comentários pode exigir edição manual, e o aviso sai em português.
+- **Offline:** a inclusão do OpenCode não muda a promessa. O motor segue funcionando sem IA e offline depois do download do vídeo; estilos animados continuam dependentes da IA.
 
 ## Concorrentes open-source e o que aproveitar
 
@@ -139,7 +149,7 @@ A seção seguinte mostra como a IA do usuário junta esses blocos em estilos co
 
 ## Estilos criados pela IA do usuário
 
-Todo estilo é escrito pelo Claude Code ou pelo Codex que o usuário já tem instalado, não por nós nem por um serviço de IA externo; o Clipator só fornece os blocos de edição, as instruções (skills) e o renderizador.
+Todo estilo é escrito pelo Claude Code, pelo Codex ou pelo OpenCode que o usuário já tem instalado, não por nós nem por um serviço de IA externo; o Clipator só fornece os blocos de edição, as instruções (skills) e o renderizador.
 
 Um estilo é uma pasta:
 
@@ -155,7 +165,7 @@ estilos/dossie-investigativo/
 
 1. O usuário descreve o estilo em português ("legenda amarela grande, zoom em todo palavrão, som de whoosh") ou cola o link ou arquivo de um vídeo de referência.
 2. Com referência, o Clipator extrai localmente um resumo: cortes por minuto, quadros-chave em baixa resolução, cores dominantes, posição e tamanho da legenda.
-3. O Clipator chama `claude -p` ou `codex exec` com a skill "criar-estilo", que documenta todos os blocos disponíveis. A IA escreve a pasta do estilo.
+3. O Clipator chama `claude -p`, `codex exec` ou `opencode run --format json` com a skill "criar-estilo", que documenta todos os blocos disponíveis. A IA escreve a pasta do estilo.
 4. O Clipator valida (lint do HyperFrames e do cabeçalho) e renderiza o preview de 5 s. O usuário aprova ou pede ajuste em linguagem natural, e a IA edita a pasta.
 
 **Como um estilo é aplicado.** Cada estilo declara um de três níveis de IA por clip, e o usuário pode mudar na hora de renderizar:
@@ -166,7 +176,7 @@ estilos/dossie-investigativo/
 | Assistido (padrão) | Lê o texto do clip e devolve JSON com palavras a destacar, momentos de zoom, emojis, efeitos sonoros e cartelas de números | estimativa de 1 a 2 mil tokens |
 | Autoral | Escreve a composição HyperFrames inteira do clip, com motion graphics exclusivos, como no vídeo de referência | estimativa de 10 a 30 mil tokens |
 
-A IA roda dentro da pasta do projeto com permissão para escrever só em `clips/<id>/`. O Clipator inclui as mesmas instruções como skill do Claude Code e como `AGENTS.md` para o Codex, então o estilo sai igual nos dois.
+A IA roda dentro da pasta do projeto com permissão para escrever só em `clips/<id>/`. O Clipator inclui as mesmas instruções como skill do Claude Code e como `AGENTS.md` para o Codex e o OpenCode, então o estilo sai igual nos três.
 
 ## Catálogo inicial de estilos
 
@@ -249,31 +259,30 @@ Ao marcar um corte, o Clipator mostra de 3 a 5 títulos sensacionalistas para el
 - **Base de referência embutida:** a pesquisa de 75 canais de cortes (`docs/pesquisa-titulos-e-thumbnails.md`) fica em `dados/base-virais/` e vale para todo canal, sem escolher nicho. O tema de cada vídeo é detectado pela transcrição; as fórmulas, palavras-gatilho, padrões de corte e de thumbnail e títulos reais do tema entram nos títulos e no prompt da IA. O que o canal define em `regras-e-textos/` vale por cima.
 - **Uma trava, ligada por padrão:** o título pode exagerar a emoção, mas o que ele promete tem que acontecer no clip. YouTube e TikTok punem metadado enganoso, e clip que não entrega o título perde retenção.
 
-## Multiagente: Claude e Codex juntos
+## Multiagente: Claude, Codex e OpenCode juntos
 
-O Clipator trabalha com os dois agentes ao mesmo tempo e dá a cada um a tarefa em que ele é melhor. O Claude cuida de texto e código. O Codex gera as imagens, porque ele tem geração de imagem embutida (`$imagegen`, com gpt-image-2) que funciona também em `codex exec`, sem chave de API ([fonte](https://codex.danielvaughan.com/2026/06/04/codex-cli-visual-workflows-image-input-gpt-image-2-generation-asset-pipelines-v0137/)).
+O Clipator trabalha com os três agentes ao mesmo tempo e dá a cada um a tarefa em que ele é melhor. Claude e OpenCode cuidam de texto e código; o Codex também cuida de texto e código, e gera as imagens, porque ele tem geração de imagem embutida (`$imagegen`, com gpt-image-2) que funciona também em `codex exec`, sem chave de API ([fonte](https://codex.danielvaughan.com/2026/06/04/codex-cli-visual-workflows-image-input-gpt-image-2-generation-asset-pipelines-v0137/)). O OpenCode é o terceiro backend do adaptador único; não se assume geração de imagem nele.
 
 | Tarefa | Agente padrão | Alternativa se faltar |
 | --- | --- | --- |
-| Ranquear cortes e sugerir títulos | Claude | Codex |
-| Escrever e ajustar estilos (HyperFrames, .md) | Claude | Codex |
-| Composição autoral de um clip | Claude | Codex |
-| Frase-gancho e prompt da thumbnail | Claude | Codex |
+| Ranquear cortes e sugerir títulos | Claude | Codex ou OpenCode |
+| Escrever e ajustar estilos (HyperFrames, .md) | Claude | Codex ou OpenCode |
+| Composição autoral de um clip | Claude | Codex ou OpenCode |
+| Frase-gancho e prompt da thumbnail | Claude | Codex ou OpenCode |
 | Gerar a imagem da thumbnail | Codex (`$imagegen`) | Nenhuma: só com o ChatGPT conectado |
-| Revisão cruzada, opcional | Um revisa o resultado do outro | Desligada |
-|  |  |  |
+| Revisão cruzada, opcional | Um dos três revisa o resultado de outro | Desligada |
 
-Quem faz o quê fica em `.clipator/agentes.yaml` e pode ser trocado por canal. Na abertura, o Clipator detecta quais CLIs estão instaladas e logadas e mostra o que está disponível. Algumas funções só aparecem quando o agente certo está conectado, como mostra a tabela abaixo.
+Quem faz o quê fica em `.clipator/agentes.yaml` e pode ser trocado por canal. Na abertura, o Clipator detecta quais das três CLIs estão instaladas e logadas e mostra o que está disponível. Algumas funções só aparecem quando o agente certo está conectado, como mostra a tabela abaixo.
 
 **O que cada conexão libera.** A thumbnail feita a partir de imagem de referência é trabalho exclusivo do ChatGPT. Sem ele conectado, essa função fica bloqueada na interface, com um botão "Conectar ChatGPT" explicando o que ela libera.
 
-| Função | Sem IA | Só Claude | Só ChatGPT/Codex | Os dois |
+| Função | Sem IA | Só Claude | Só Codex ou OpenCode | Três conectados |
 | --- | --- | --- | --- | --- |
 | Baixar, transcrever, achar candidatos, cortar, renderizar estilos de nível Fixo | Sim | Sim | Sim | Sim |
 | Ranking por IA, títulos sensacionalistas, frase-gancho | Fórmulas locais | Sim | Sim | Sim (Claude) |
 | Criar e ajustar estilos, níveis Assistido e Autoral | Não | Sim | Sim | Sim (Claude) |
 | Thumbnail por código (layout fixo, sem referência de imagem) | Sim | Sim | Sim | Sim |
-| Thumbnail a partir de modelo ou imagem de referência | Não | Não | Sim | Sim (Claude escreve o prompt, ChatGPT gera) |
+| Thumbnail a partir de modelo ou imagem de referência | Não | Não | Só se for Codex com ChatGPT | Sim (Claude escreve o prompt, ChatGPT gera) |
 | Revisão cruzada entre agentes | Não | Não | Não | Sim |
 
 A tela de Configurações mostra o status de cada conexão (instalado, logado, plano com geração de imagem) e o que falta para liberar cada função. A geração de imagem exige o ChatGPT Plus ou superior.
@@ -290,15 +299,16 @@ Três cuidados: a geração de imagem exige ChatGPT Plus ou superior, porque o p
 
 ## MCP local
 
-O Clipator inclui um servidor MCP local, então o usuário pode fazer tudo pelo Claude Code, pelo Codex ou por qualquer cliente MCP, sem abrir a interface. Por exemplo: "clipa esse link no canal do podcast, estilo impacto, 5 cortes".
+O Clipator inclui um servidor MCP local, então o usuário pode fazer tudo pelo Claude Code, pelo Codex, pelo OpenCode ou por qualquer cliente MCP, sem abrir a interface. Por exemplo: "clipa esse link no canal do podcast, estilo impacto, 5 cortes".
 
 - **Como roda:** `clipator mcp`, via stdio, no mesmo motor Python, com o SDK oficial de MCP. Não abre porta na rede.
 - **Ferramentas:** `listar_canais`, `criar_canal`, `criar_projeto`, `importar_video` (link ou arquivo), `status_job`, `ler_transcricao`, `corrigir_transcricao`, `listar_candidatos`, `selecionar_cortes`, `ajustar_corte`, `sugerir_titulos`, `listar_estilos`, `criar_estilo`, `renderizar`, `gerar_thumbnail`, `abrir_preview`.
 - **Recursos para leitura:** `canal.md`, `regras.md`, estilos, transcrições e candidatos.
 - **Limites:** só mexe dentro do workspace. Apagar qualquer coisa pede confirmação.
-- **Registro automático:** o instalador roda `claude mcp add -s user clipator -- clipator mcp` e adiciona `[mcp_servers.clipator]` com `command = "clipator"` e `args = ["mcp"]` no `~/.codex/config.toml` ([formato](https://svelte.dev/docs/mcp/local-setup)).
+- **Registro automático:** o instalador roda `claude mcp add -s user clipator -- clipator -w <workspace> mcp` e adiciona `[mcp_servers.clipator]` com `command = "clipator"` e `args = ["-w", "<workspace>", "mcp"]` no `~/.codex/config.toml` ([formato](https://svelte.dev/docs/mcp/local-setup)). No OpenCode, roda `opencode mcp add --global clipator -- clipator -w <workspace> mcp`, que grava `mcp.servers.clipator` no config global ([docs](https://opencode.ai/docs/mcp-servers)).
+- **Remoção:** `clipator mcp remover` tira Claude, Codex e OpenCode; `.\install.ps1 -Desinstalar` ou `./install.sh --desinstalar` usa esse comando e, se o registro do OpenCode sobrar, remove a entrada do config com backup quando a CLI não oferece `mcp remove`. O config global do OpenCode pode estar em `<dir>/opencode.json(c)` ou `<dir>/.opencode/opencode.json(c)`; os três removimentos procuram os quatro caminhos.
 
-Os próprios agentes internos do Clipator usam esse mesmo MCP em vez de editar arquivos soltos. Isso deixa o que a IA pode fazer bem delimitado e igual para Claude e Codex.
+Os próprios agentes internos do Clipator usam esse mesmo MCP em vez de editar arquivos soltos. Isso deixa o que a IA pode fazer bem delimitado e igual para Claude, Codex e OpenCode.
 
 ## Modo remoto (celular)
 
@@ -328,7 +338,7 @@ O que o script faz, nesta ordem:
 3. Instala o que faltar entre FFmpeg, Deno e Node.js LTS: winget no Windows, Homebrew no Mac, apt/dnf no Linux.
 4. Instala o Clipator com `uv tool install clipator`.
 5. Baixa o modelo de transcrição adequado ao hardware: menor para quem só tem CPU, large-v3-turbo para quem tem GPU.
-6. Procura Claude Code e Codex. Se faltar algum, oferece instalar pelo instalador oficial e fazer o login. Depois registra o MCP nos dois.
+6. Procura Claude Code, Codex e OpenCode (respeitando `CLIPATOR_CLAUDE`, `CLIPATOR_CODEX` e `CLIPATOR_OPENCODE`). Se faltar algum, oferece instalar pelo canal oficial e fazer o login. Depois registra o MCP nos três que estiverem disponíveis.
 7. Cria um workspace de exemplo, com um canal, os estilos do catálogo e um vídeo curto de teste.
 8. Abre o app e o fixa no menu Iniciar ou no Dock.
 
@@ -339,7 +349,7 @@ O comando `clipator doctor` confere tudo e diz o que falta, e `clipator uninstal
 **Tutorial curto para o usuário** (vale também como roteiro do seu vídeo):
 
 1. Baixe o instalador do Clipator na página de releases do GitHub e dê dois cliques.
-2. Responda "sim" quando ele oferecer instalar e logar o Claude Code ou o Codex.
+2. Responda "sim" quando ele oferecer instalar e logar o Claude Code, o Codex ou o OpenCode.
 3. Espere o assistente de primeira abertura terminar. Na primeira vez leva alguns minutos por causa do download do modelo de transcrição.
 4. Crie a pasta do seu canal, cole o link de um vídeo e clique em Analisar.
 5. Marque os cortes, escolha título e estilo e clique em Renderizar. Os clips aparecem na pasta `clips/` do projeto.
@@ -359,7 +369,7 @@ Das 17 skills em `SKILLS/` do repo, 9 viram partes do produto, 4 servem para con
 | `humanizador` | Descrição e texto de postagem | Passa a descrição gerada pela IA pelo checklist antes de mostrar ao usuário |
 | `video-use` (MIT) | Motor de corte | Boas práticas técnicas: cortar no keyframe com stream copy quando der, normalizar antes de concatenar, preview em baixa resolução, nunca sobrescrever o original |
 | `vidiq-youtube-data` | Calibração do canal, opcional | Conector MCP da vidIQ para outliers, títulos de alto CTR e métricas, quando o usuário tiver conta. Sem ele, a calibração usa yt-dlp e o que o usuário colar |
-| `awesome-design-md`, `refero-styles` | Desenvolvimento da interface | Escolher um DESIGN.md (ex.: estilo de editor como Linear ou Cursor) para a UI do Clipator ficar consistente entre Claude e Codex |
+| `awesome-design-md`, `refero-styles` | Desenvolvimento da interface | Escolher um DESIGN.md (ex.: estilo de editor como Linear ou Cursor) para a UI do Clipator ficar consistente entre Claude, Codex e OpenCode |
 | `svg-diagram`, `marp-slides` | Documentação | Diagramas do repo e slides para o seu vídeo de lançamento |
 | `remotion` | Fora do núcleo | O Remotion não é open source (grátis só até 3 pessoas), então o motor segue sendo o HyperFrames |
 | `aprendizado-criacao-conteudo` | Base de raciocínio dos agentes, opcional | Os 24 frameworks dão contexto ao ranking e aos títulos, mas a licença é "Proprietary". Fica fora do repo; o usuário que tiver a skill aponta o caminho nas configurações |
@@ -489,14 +499,14 @@ flowchart TB
     RD["Render<br/>FFmpeg, HyperFrames, ASS/pycaps"]
     API --> ING & TR & AN & RD
   end
-  IA["IA opcional<br/>Claude (claude -p) e ChatGPT/Codex (codex exec)<br/>lê texto, escreve estilos, gera thumbnails"]
+  IA["IA opcional<br/>Claude (claude -p), ChatGPT/Codex (codex exec) e OpenCode (opencode run --format json)<br/>lê texto, escreve estilos, gera thumbnails"]
   WS["Workspace em disco<br/>canais, projetos, estilos .md, transcrições, clips"]
   UI -->|HTTP local + WebSocket| API
   API -.-> IA
   Motor -->|lê e grava| WS
 ```
 
-Os quatro workers são independentes e retomáveis: se a transcrição já existe no disco, a análise roda direto. O adaptador de IA tem uma interface única (`ranquear(candidatos, regras) -> JSON`), então dá para trocar Claude, Codex ou um modelo local no futuro.
+Os quatro workers são independentes e retomáveis: se a transcrição já existe no disco, a análise roda direto. O adaptador de IA tem uma interface única (`ranquear(candidatos, regras) -> JSON`), então dá para trocar Claude, Codex, OpenCode ou um modelo local no futuro.
 
 **Requisitos funcionais do MVP**
 
@@ -555,6 +565,7 @@ Todas as perguntas em aberto foram respondidas por Jordan em 01/11/2026. Estas d
 | 23 | Distribuição | GitHub Releases (instaladores) + PyPI (motor, CLI e MCP) |
 | 24 | Pasta SKILLS/ | Versionada como está no repo público, por decisão do Jordan |
 | 25 | Modo remoto (celular) | Página web servida pelo motor, acesso de fora pelo Tailscale (sem abrir portas), pareamento por QR code; desligado por padrão (20/11/2026) |
+| 26 | Terceiro agente (25/11/2026) | OpenCode como backend do adaptador único: headless `opencode run --format json` (NDJSON, sem evento `result`, fim pelo código de saída), chat via `opencode acp` (ACP v1), login local, MCP global via `opencode mcp add --global`; binário sobrescrito por `CLIPATOR_OPENCODE`; nenhuma credencial no núcleo |
 
 ## Fontes
 
@@ -566,6 +577,12 @@ Todas as perguntas em aberto foram respondidas por Jordan em 01/11/2026. Estas d
 - [Remotion vs Motion Canvas vs Revideo (PkgPulse)](https://www.pkgpulse.com/guides/remotion-vs-motion-canvas-vs-revideo-programmatic-video-2026)
 - [Claude Code em modo não interativo](https://code.claude.com/docs/ja/headless)
 - [Codex em modo não interativo](https://learn.chatgpt.com/docs/non-interactive-mode.md)
+- [OpenCode: introdução e instalação](https://opencode.ai/docs)
+- [OpenCode: CLI, `opencode run` e caminhos do config](https://opencode.ai/docs/cli)
+- [OpenCode: ACP v1 via `opencode acp`](https://opencode.ai/docs/cli/acp)
+- [OpenCode: config global e `mcp.servers`](https://opencode.ai/docs/config)
+- [OpenCode: login e contas nas CLI de provedores](https://opencode.ai/docs/cli/providers)
+- [OpenCode: servidores MCP locais e remoção do registro](https://opencode.ai/docs/mcp-servers)
 
 * [SupoClip no GitHub](https://github.com/FujiwaraChoki/supoclip)
 * [AI-Youtube-Shorts-Generator no GitHub](https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator)

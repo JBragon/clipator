@@ -1,4 +1,5 @@
 // Cliente da API local do motor.
+import type { AgenteIA } from './ponte'
 
 export type Etapas = Record<string, { status: string; atualizado_em?: string; erro?: string }>
 
@@ -33,7 +34,7 @@ export type Clip = {
   formato: string
   plataforma?: string | null
   versao?: string | null
-  pedido_ia?: { agente: 'claude' | 'codex'; texto: string; abrir_ao_terminar: boolean; enviado?: string | null; erro?: string | null } | null
+  pedido_ia?: { agente: AgenteIA; texto: string; abrir_ao_terminar: boolean; enviado?: string | null; erro?: string | null } | null
   estilo: string
   cartela: boolean
   cortes_internos: [number, number][]

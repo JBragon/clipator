@@ -2,11 +2,14 @@
 // desenvolvimento que lê porta e token da URL.
 
 export type InfoMotor = { porta?: number; token?: string; erro?: string; log: string; workspace: string }
-export type AgenteIA = 'claude' | 'codex'
+export type AgenteIA = 'claude' | 'codex' | 'opencode'
+export const AGENTES_IA: readonly AgenteIA[] = ['claude', 'codex', 'opencode']
+export const NOMES_AGENTES: Record<AgenteIA, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }
+export const NOMES_AGENTES_CURTOS: Record<AgenteIA, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode' }
 export type PedidoSessao = { agente: AgenteIA; modo: 'abrir' | 'continuar'; cwd: string; frase: string; titulo: string; alvo: string }
 export type InfoSessao = PedidoSessao & { id: string; viva: boolean; criada: number; codigo?: number }
 
-// conversa estilizada (chat): os eventos que o processo principal tira do Claude Code / Codex
+// conversa estilizada (chat): os eventos que o processo principal tira de Claude Code / Codex / OpenCode
 export type Decisao = 'sim' | 'nao' | 'sempre'
 export type EventoChat = { n: number } & (
   | { tipo: 'sistema'; sessao?: string; modelo?: string; modelos?: string[]; aviso?: string }
