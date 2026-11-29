@@ -188,7 +188,7 @@ with open(p, encoding="utf-8") as f:
     data = json.load(f)
 mcp = data.get("mcp") or {}
 achou = False
-# formato da doc do OpenCode (mcp.clipator) e o antigo (mcp.servers.clipator)
+# OpenCode 2.x grava em mcp.servers.clipator; o 1.x usava mcp.clipator
 for pai in (mcp, mcp.get("servers") if isinstance(mcp.get("servers"), dict) else {}):
     if isinstance(pai, dict) and isinstance(pai.get("clipator"), dict):
         del pai["clipator"]
@@ -484,7 +484,7 @@ if [ "$IA" = 1 ]; then
   tem codex && info "Para entrar na sua conta: rode 'codex login' uma vez."
   if tem "$OPENCODE"; then
     if opencode_logado; then info "OpenCode: login detectado."
-    else info "OpenCode: nenhum login de provedor encontrado. Se ele já responde (por exemplo, com os modelos grátis), está pronto; para usar a conta de um provedor, rode '$OPENCODE auth login'."; fi
+    else info "OpenCode: sem conta de provedor, só os modelos grátis (não precisam de conta). Para usar a conta de um provedor, rode '$OPENCODE auth login'."; fi
   fi
 fi
 

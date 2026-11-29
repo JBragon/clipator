@@ -286,8 +286,8 @@ def _objeto_jsonc(texto: str, chave: str, pai: tuple[int, int, int] | None = Non
     return None
 
 
-# O OpenCode documenta os servidores direto em `mcp` (`mcp.clipator`); versões que gravam em
-# `mcp.servers.clipator` também são aceitas. Os dois caminhos são conferidos e limpos.
+# O OpenCode 2.x grava os servidores em `mcp.servers.<nome>` (`opencode mcp add`, conferido no
+# código da v2.4.2); o 1.x usava `mcp.<nome>`. Os dois caminhos são conferidos e limpos.
 _CAMINHOS_MCP_OPENCODE: tuple[tuple[str, ...], ...] = (("mcp",), ("mcp", "servers"))
 
 

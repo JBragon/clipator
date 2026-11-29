@@ -154,8 +154,8 @@ def test_mcp_opencode_registrado_e_removido(tmp_path, monkeypatch, relativo):
     assert instalacao.remover_opencode() is False
 
 
-def test_mcp_opencode_no_formato_documentado(tmp_path, monkeypatch):
-    """Formato da documentação do OpenCode: o servidor fica direto em `mcp`, sem `servers`."""
+def test_mcp_opencode_no_formato_antigo(tmp_path, monkeypatch):
+    """Formato do OpenCode 1.x: o servidor fica direto em `mcp`, sem `servers`."""
     monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path))
     cfg = tmp_path / "opencode.jsonc"
     original = (

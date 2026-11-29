@@ -97,7 +97,7 @@ O repositório guarda só a lista em `motor/src/clipator/dados/fontes/pacote.jso
 
 SupoClip, VideoHighlighter e OpenMontage (AGPL-3.0), HyperFrames (Apache 2.0) e pycaps (MIT) inspiraram partes do desenho. Quando código deles for copiado, ele entra nesta lista.
 
-A documentação oficial do [OpenCode](https://opencode.ai/docs) (Anomaly, MIT) serviu de fonte para as decisões de integração: comandos de instalação, login local, `opencode run`, `opencode acp` (ACP v1), config global `~/.config/opencode/opencode.json(c)` e registro de servidores MCP em `mcp`. Nenhum código ou trecho de documentação foi copiado; os comandos e formatos de config são fatos de interface. As atribuições dos adaptadores de IA acima continuam valendo para os três agentes (Claude Code, Codex e OpenCode). Fontes detalhadas em [docs/referencias-concorrentes.md](docs/referencias-concorrentes.md).
+A documentação oficial do [OpenCode](https://opencode.ai/docs) (Anomaly, MIT) serviu de fonte para as decisões de integração: comandos de instalação, login local, `opencode run`, `opencode acp` (ACP v1), config global `~/.config/opencode/opencode.json(c)` e registro de servidores MCP em `mcp.servers`. Nenhum código ou trecho de documentação foi copiado; os comandos e formatos de config são fatos de interface. As atribuições dos adaptadores de IA acima continuam valendo para os três agentes (Claude Code, Codex e OpenCode). Fontes detalhadas em [docs/referencias-concorrentes.md](docs/referencias-concorrentes.md).
 
 ## three.js (maquete 3D)
 

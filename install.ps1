@@ -200,7 +200,7 @@ function Remover-MCP-OpenCode {
     Aviso 'o config do OpenCode tem comentários ou JSONC; remova "clipator" de mcp (ou mcp.servers) na mão.'
     return $false
   }
-  # formato da doc do OpenCode (mcp.clipator) e o antigo (mcp.servers.clipator)
+  # OpenCode 2.x grava em mcp.servers.clipator; o 1.x usava mcp.clipator
   $pais = @()
   if ($obj.mcp -and $obj.mcp.PSObject.Properties['clipator']) { $pais += $obj.mcp }
   if ($obj.mcp -and $obj.mcp.servers -and $obj.mcp.servers.PSObject.Properties['clipator']) { $pais += $obj.mcp.servers }
@@ -535,7 +535,7 @@ if (-not $SemIA) {
   if (Tem 'codex') { Info "Para entrar na sua conta: rode 'codex login' uma vez." }
   if (Tem $OpencodeExe) {
     if (Opencode-Logado) { Info 'OpenCode: login detectado.' }
-    else { Info "OpenCode: nenhum login de provedor encontrado. Se ele já responde (por exemplo, com os modelos grátis), está pronto; para usar a conta de um provedor, rode '$OpencodeExe auth login'." }
+    else { Info "OpenCode: sem conta de provedor, só os modelos grátis (não precisam de conta). Para usar a conta de um provedor, rode '$OpencodeExe auth login'." }
   }
 }
 

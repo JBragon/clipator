@@ -496,8 +496,8 @@ def logado_na_cli(nome: str) -> bool | None:
             dados = json.loads(r.stdout or "[]")
             if not isinstance(dados, list):
                 return None
-            # Sem conta de provedor não quer dizer sem acesso: os modelos grátis do OpenCode
-            # podem responder sem `auth login`. Nesse caso fica None (não deu para saber), e não
+            # Sem conta de provedor, `auth list --format json` devolve `[]` (código da v2.4.2), e os
+            # modelos grátis do OpenCode funcionam sem conta. Nesse caso fica None (não deu para saber), e não
             # "não logado"; se faltar login de verdade, o erro aparece na hora e o usuário decide.
             return True if any(isinstance(x, dict) and x.get("connections") for x in dados) else None
     except Exception:
