@@ -193,17 +193,21 @@ function Remover-MCP-OpenCode {
   if ($LASTEXITCODE -eq 0) { Info 'Registro do Clipator removido do OpenCode.'; return $true }
   # A doc oficial manda editar o config: mcp remove não é comando documentado em todas as versões.
   $cfg = Opencode-Config
-  if (-not $cfg) { Aviso 'não achei o config do OpenCode; remova "clipator" de mcp.servers na mão.'; return $false }
+  if (-not $cfg) { Aviso 'não achei o config do OpenCode; remova "clipator" de mcp (ou mcp.servers) na mão.'; return $false }
   try {
     $obj = (Get-Content $cfg -Raw -Encoding UTF8) | ConvertFrom-Json
   } catch {
-    Aviso 'o config do OpenCode tem comentários ou JSONC; remova "clipator" de mcp.servers na mão.'
+    Aviso 'o config do OpenCode tem comentários ou JSONC; remova "clipator" de mcp (ou mcp.servers) na mão.'
     return $false
   }
-  if (-not $obj.mcp -or -not $obj.mcp.servers -or -not $obj.mcp.servers.PSObject.Properties['clipator']) { return $false }
+  # formato da doc do OpenCode (mcp.clipator) e o antigo (mcp.servers.clipator)
+  $pais = @()
+  if ($obj.mcp -and $obj.mcp.PSObject.Properties['clipator']) { $pais += $obj.mcp }
+  if ($obj.mcp -and $obj.mcp.servers -and $obj.mcp.servers.PSObject.Properties['clipator']) { $pais += $obj.mcp.servers }
+  if (-not $pais) { return $false }
   $bak = "$cfg.bak-clipator"
   Copy-Item $cfg $bak -Force
-  $obj.mcp.servers.PSObject.Properties.Remove('clipator')
+  foreach ($pai in $pais) { $pai.PSObject.Properties.Remove('clipator') }
   [IO.File]::WriteAllText($cfg, ($obj | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding($false)))
   Info "mcp remove indisponível; removi a entrada do config. Backup: $bak"
   return $true
@@ -519,27 +523,19 @@ if (-not $SemIA) {
   Rodar 'clipator' @('mcp', 'registrar')
   $McpOk = ($LASTEXITCODE -eq 0)
   if (-not $McpOk) { Aviso "não consegui registrar o MCP. Rode 'clipator mcp registrar' depois." }
-  $OpencodeMcpOk = 0
-  if ($TemOpencode) {
-    Rodar $OpencodeExe @('mcp', 'add', '--global', 'clipator', '--', 'clipator', '-w', $Ws, 'mcp')
-    $OpencodeMcpOk = [int]($LASTEXITCODE -eq 0)
-    if ($OpencodeMcpOk -ne 1) {
-      Aviso "não consegui registrar o MCP no OpenCode. Rode '$OpencodeExe mcp add --global clipator -- clipator -w $Ws mcp' depois."
-    }
-  }
+  # `clipator mcp registrar` já registra nos três (Claude Code, Codex e OpenCode); o código de saída cobre todos.
   $Ias = @()
   if (Tem 'claude') { $Ias += 'Claude Code' }
   if (Tem 'codex') { $Ias += 'Codex' }
   if (Tem $OpencodeExe) { $Ias += 'OpenCode' }
-  $TodosMcp = $McpOk -and (($OpencodeMcpOk -eq 1) -or -not (Tem $OpencodeExe))
   if (-not $Ias) { Marcar 'aviso' 'IA' 'nenhuma instalada · opcional, funciona sem' }
-  elseif ($TodosMcp) { Marcar 'ok' 'IA' (($Ias -join ' e ') + ' · MCP registrado') }
+  elseif ($McpOk) { Marcar 'ok' 'IA' (($Ias -join ' e ') + ' · MCP registrado') }
   else { Marcar 'aviso' 'IA' (($Ias -join ' e ') + ' · o MCP não foi registrado em todos') }
   if (Tem 'claude') { Info "Para entrar na sua conta: rode 'claude' uma vez." }
   if (Tem 'codex') { Info "Para entrar na sua conta: rode 'codex login' uma vez." }
   if (Tem $OpencodeExe) {
     if (Opencode-Logado) { Info 'OpenCode: login detectado.' }
-    else { Info "Para entrar na sua conta: rode '$OpencodeExe auth login' uma vez." }
+    else { Info "OpenCode: nenhum login de provedor encontrado. Se ele já responde (por exemplo, com os modelos grátis), está pronto; para usar a conta de um provedor, rode '$OpencodeExe auth login'." }
   }
 }
 

@@ -75,7 +75,8 @@ def test_login_opencode(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="[]", stderr="")
 
     monkeypatch.setattr(adapter.subprocess, "run", vazio)
-    assert logado_na_cli("opencode") is False
+    # sem conta de provedor: pode estar só nos modelos grátis, então não vira "não logado"
+    assert logado_na_cli("opencode") is None
 
     def quebrado(cmd, **kw):
         return SimpleNamespace(returncode=1, stdout="", stderr="erro")
@@ -149,6 +150,30 @@ def test_mcp_opencode_registrado_e_removido(tmp_path, monkeypatch, relativo):
     assert dados["mcp"]["tools"]["clipator"] == {"descricao": "outro clipator"}
     assert "clipator" not in dados["mcp"]["servers"]
     assert dados["mcp"]["servers"]["outro"]["command"] == ["outro"]
+    assert instalacao.mcp_opencode_registrado() is False
+    assert instalacao.remover_opencode() is False
+
+
+def test_mcp_opencode_no_formato_documentado(tmp_path, monkeypatch):
+    """Formato da documentação do OpenCode: o servidor fica direto em `mcp`, sem `servers`."""
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", str(tmp_path))
+    cfg = tmp_path / "opencode.jsonc"
+    original = (
+        '{\n'
+        '  "$schema": "https://opencode.ai/config.json",\n'
+        '  // servidores do usuário\n'
+        '  "mcp": {\n'
+        '    "outro": { "type": "local", "command": ["outro"] },\n'
+        '    "clipator": { "type": "local", "command": ["clipator", "-w", "/ws", "mcp"], "enabled": true }\n'
+        '  }\n'
+        '}\n'
+    )
+    cfg.write_text(original, encoding="utf-8")
+    assert instalacao.mcp_opencode_registrado() is True
+    assert instalacao.remover_opencode() is True
+    texto = cfg.read_text(encoding="utf-8")
+    assert "// servidores do usuário" in texto and '"outro"' in texto and '"clipator"' not in texto
+    assert (tmp_path / "opencode.jsonc.bak-clipator").read_text(encoding="utf-8") == original
     assert instalacao.mcp_opencode_registrado() is False
     assert instalacao.remover_opencode() is False
 

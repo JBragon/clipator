@@ -96,7 +96,7 @@ def test_login_expirado_vira_erro_de_login():
     _checar_login("claude", "erro 4012 no servidor")  # 401 só como número inteiro
 
 
-def test_ia_sem_login_cai_para_a_outra():
+def test_ia_sem_login_nao_troca_sozinha_e_segue_pela_escolhida():
     from clipator.ai.adapter import AdapterComReserva, ErroLoginIA
 
     class SemLogin:
@@ -117,15 +117,31 @@ def test_ia_sem_login_cai_para_a_outra():
         def run_json(self, prompt, schema, cancelar=None):
             return {"ok": True}
 
-    logs = []
-    ad = AdapterComReserva(SemLogin(), ["codex"], log=logs.append, fabrica=lambda n, t: Responde(),
-                           logado=lambda n: True)
-    assert ad.run_json("p", {}) == {"ok": True}
-    assert ad.nome == "codex" and logs == ["Claude sem login; usando o Codex"]
+    usados = []
 
-    sozinho = AdapterComReserva(SemLogin(), ["codex"], fabrica=lambda n, t: Responde(), logado=lambda n: False)
+    def fabrica(n, t):
+        usados.append(n)
+        return Responde()
+
+    # sem ninguém para perguntar (CLI, MCP): o erro de login sobe, nada de mandar o texto para outra IA
+    sozinho = AdapterComReserva(SemLogin(), ["codex", "opencode"], fabrica=fabrica, logado=lambda n: True)
     with pytest.raises(ErroLoginIA, match="expirou"):
         sozinho.run_json("p", {})
+    assert usados == [] and sozinho.nome == "claude"
+
+    # o usuário escolheu o Codex no aviso
+    logs = []
+    ad = AdapterComReserva(SemLogin(), ["codex", "opencode"], log=logs.append, fabrica=fabrica,
+                           logado=lambda n: True, esperar_login=lambda nome: "codex")
+    assert ad.run_json("p", {}) == {"ok": True}
+    assert ad.nome == "codex" and usados == ["codex"]
+    assert logs == ["Claude sem login; usando o Codex, como você escolheu"]
+
+    # o tempo acabou sem decisão: falha com o erro de login
+    desistiu = AdapterComReserva(SemLogin(), ["codex"], fabrica=fabrica, logado=lambda n: True,
+                                 esperar_login=lambda nome: False)
+    with pytest.raises(ErroLoginIA):
+        desistiu.run_json("p", {})
 
 
 def test_ia_reserva_nao_engole_outros_erros():
@@ -209,19 +225,37 @@ def test_job_espera_login_e_continua_pelo_claude(tmp_path):
     fila.fechar()
 
 
-def test_job_sem_login_cai_para_o_codex_no_tempo_ou_pelo_botao(tmp_path):
+def test_job_sem_login_falha_no_tempo_e_segue_pela_ia_escolhida(tmp_path):
     fila, chamadas = _fila_com_login(tmp_path, lambda: False, tempo=0.1)
     j = fila.esperar(fila.enviar("ranking"), 5)
-    assert j["resultado"] == {"ia": "codex"} and chamadas == ["claude", "codex"]
-    assert "usando o Codex" in j["log"]
+    assert j["status"] == "erro" and "expirou" in j["erro"] and chamadas == ["claude"]
+    assert "parei o job" in j["log"]
     fila.fechar()
 
     fila, chamadas = _fila_com_login(tmp_path / "b", lambda: False)
     jid = fila.enviar("ranking")
     _esperar_status(fila, jid, "aguardando", "login_claude")
-    assert fila.usar_outra_ia(jid)
-    assert fila.esperar(jid, 5)["resultado"] == {"ia": "codex"}
+    assert not fila.usar_outra_ia(jid, "chatgpt")  # só as três IAs conhecidas
+    assert fila.usar_outra_ia(jid, "codex")
+    j = fila.esperar(jid, 5)
+    assert j["resultado"] == {"ia": "codex"} and chamadas == ["claude", "codex"]
+    assert "usando o Codex no lugar do Claude, como você escolheu" in j["log"]
     fila.fechar()
+
+
+def test_api_usar_outra_ia_valida_o_agente(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from clipator.api import criar_app
+    from clipator.service import Servico
+
+    srv = Servico(tmp_path / "ws")
+    cli = TestClient(criar_app(srv, token="t"))
+    h = {"x-clipator-token": "t"}
+    assert cli.post("/api/jobs/x/usar-outra-ia", params={"agente": "chatgpt"}, headers=h).status_code == 400
+    r = cli.post("/api/jobs/x/usar-outra-ia", params={"agente": "codex"}, headers=h)
+    assert r.status_code == 200 and r.json() == {"ok": False}  # job que não espera login
+    srv.fila.fechar()
 
 
 def test_cancelar_durante_a_espera_do_login(tmp_path):

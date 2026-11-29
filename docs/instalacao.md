@@ -34,7 +34,9 @@ Se o GitHub estiver bloqueado na sua rede, baixe o repositório de outro jeito (
 5. Instala o HyperFrames em `~/.clipator/hyperframes`.
 6. Cria o workspace em `~/Clipator`, com um canal de exemplo.
 7. Roda `clipator preparar`, que baixa o modelo de transcrição certo para o seu hardware, o modelo de rosto e o Chrome do HyperFrames. Depois disso, o Clipator funciona offline.
-8. Se você não tiver Claude Code, Codex nem OpenCode, oferece instalar um deles. Depois registra o servidor MCP nos três com `clipator mcp registrar`.
+8. Pergunta se você quer instalar cada um que faltar (Claude Code, Codex e OpenCode). Depois registra o servidor MCP nos que estiverem instalados com `clipator mcp registrar`.
+
+   No OpenCode, o texto que a IA recebe vai para o provedor configurado nele. Nos modelos grátis, esse provedor pode ser de terceiros, com outra política de dados. Confira qual modelo ele está usando.
 9. Baixa e instala o app de desktop da última release do GitHub, se houver uma. Se essa versão já estiver instalada, pula o download. No Mac, o app vai para `/Applications` (ou `~/Applications`, sem permissão); no Linux, para `~/.local/bin/clipator-app`, com uma entrada no menu de aplicativos.
 10. Roda `clipator doctor`.
 

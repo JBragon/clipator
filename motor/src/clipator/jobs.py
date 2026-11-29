@@ -18,6 +18,8 @@ from typing import Any, Callable
 
 from .media import Cancelado
 
+_NOMES_IA = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
+
 
 @dataclass
 class ContextoJob:
@@ -46,16 +48,19 @@ class ContextoJob:
     def log(self, linha: str) -> None:
         self._fila._log(self.id, linha)
 
-    def esperar_login(self, agente: str, logado: Callable[[], bool]) -> bool:
-        """Pausa o job até `logado()` dar True (o usuário entrou na CLI).
+    def esperar_login(self, agente: str, logado: Callable[[], bool]) -> bool | str:
+        """Pausa o job até o usuário decidir o que fazer com a IA sem login.
 
-        Devolve False se o usuário pediu a outra IA ou se o tempo acabou; cancelar continua valendo.
+        Devolve True quando `logado()` dá True (ele entrou na CLI), o nome da IA que ele escolheu
+        no aviso, ou False se o tempo acabou (o job falha com o erro de login; não troca de IA
+        sozinho). Cancelar continua valendo.
         """
         fila = self._fila
         outra = fila._usar_outra.setdefault(self.id, threading.Event())
         outra.clear()
-        nome = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}.get(agente, agente)
-        self.log(f"{nome} sem login: aguardando você entrar (ou escolher a outra IA)")
+        fila._escolha_ia.pop(self.id, None)
+        nome = _NOMES_IA.get(agente, agente)
+        self.log(f"{nome} sem login: aguardando você entrar (ou escolher outra IA)")
         fila._atualizar(self.id, aguardando=f"login_{agente}", mensagem=f"aguardando login do {nome}")
         limite = time.monotonic() + fila.tempo_login
         try:
@@ -63,13 +68,17 @@ class ContextoJob:
                 if self.cancelar.is_set():
                     raise Cancelado()
                 if outra.is_set():
-                    self.log(f"usando a outra IA no lugar do {nome}, como você pediu")
-                    return False
+                    escolha = fila._escolha_ia.pop(self.id, None)
+                    if escolha and escolha != agente:
+                        self.log(f"usando o {_NOMES_IA.get(escolha, escolha)} no lugar do {nome}, como você escolheu")
+                        return escolha
+                    outra.clear()
                 if logado():
                     self.log(f"login do {nome} feito; continuando por ele")
                     return True
                 if time.monotonic() > limite:
-                    self.log(f"{nome} continuou sem login por {fila.tempo_login / 60:.0f} min; usando a outra IA")
+                    self.log(f"{nome} continuou sem login por {fila.tempo_login / 60:.0f} min; parei o job. "
+                             "Entre na CLI ou escolha outra IA e rode de novo")
                     return False
                 outra.wait(fila.intervalo_login)
         finally:
@@ -130,6 +139,7 @@ class FilaJobs:
         self.tempo_login = 600.0
         self.intervalo_login = 5.0
         self._usar_outra: dict[str, threading.Event] = {}
+        self._escolha_ia: dict[str, str] = {}
         if limpar:
             # o app sobe com a fila limpa: some o que falhou ou ficou pela metade, e os logs antigos
             self._con.execute("DELETE FROM jobs WHERE status != 'ok'")
@@ -186,12 +196,15 @@ class FilaJobs:
         self._emitir(jid)
         return True
 
-    def usar_outra_ia(self, jid: str) -> bool:
-        """Para um job que espera login: segue pela outra IA."""
+    def usar_outra_ia(self, jid: str, agente: str) -> bool:
+        """Para um job que espera login: segue pela IA que o usuário escolheu."""
+        if agente not in _NOMES_IA:
+            return False
         with self._lock:
             ev = self._usar_outra.get(jid)
-        if ev is None:
-            return False
+            if ev is None:
+                return False
+            self._escolha_ia[jid] = agente
         ev.set()
         return True
 
@@ -284,3 +297,4 @@ class FilaJobs:
                 with self._lock:
                     self._cancelar.pop(jid, None)
                     self._usar_outra.pop(jid, None)
+                    self._escolha_ia.pop(jid, None)

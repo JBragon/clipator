@@ -178,18 +178,23 @@ remover_mcp_opencode() {
   # A doc oficial manda editar o config: mcp remove não é comando documentado em todas as versões.
   local cfg
   cfg="$(opencode_config || true)"
-  if [ -z "$cfg" ]; then aviso 'não achei o config do OpenCode; remova "clipator" de mcp.servers na mão.'; return 1; fi
-  if ! tem python3; then aviso 'sem python3, remova "clipator" de mcp.servers no config do OpenCode na mão.'; return 1; fi
+  if [ -z "$cfg" ]; then aviso 'não achei o config do OpenCode; remova "clipator" de mcp (ou mcp.servers) na mão.'; return 1; fi
+  if ! tem python3; then aviso 'sem python3, remova "clipator" de mcp (ou mcp.servers) no config do OpenCode na mão.'; return 1; fi
   cp "$cfg" "$cfg.bak-clipator"
   if python3 - "$cfg" <<'PY'
 import json, sys
 p = sys.argv[1]
 with open(p, encoding="utf-8") as f:
     data = json.load(f)
-servers = data.get("mcp", {}).get("servers", {})
-if "clipator" not in servers:
+mcp = data.get("mcp") or {}
+achou = False
+# formato da doc do OpenCode (mcp.clipator) e o antigo (mcp.servers.clipator)
+for pai in (mcp, mcp.get("servers") if isinstance(mcp.get("servers"), dict) else {}):
+    if isinstance(pai, dict) and isinstance(pai.get("clipator"), dict):
+        del pai["clipator"]
+        achou = True
+if not achou:
     raise SystemExit(1)
-del servers["clipator"]
 with open(p, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
@@ -199,7 +204,7 @@ PY
     return 0
   else
     mv "$cfg.bak-clipator" "$cfg" 2>/dev/null || true
-    aviso 'o config do OpenCode tem JSONC/comentários; remova "clipator" de mcp.servers na mão.'
+    aviso 'o config do OpenCode tem JSONC/comentários; remova "clipator" de mcp (ou mcp.servers) na mão.'
     return 1
   fi
 }
@@ -457,7 +462,7 @@ if [ "$IA" = 1 ]; then
       info "Instalando o Codex…"
       rodar npm install -g @openai/codex || aviso "o npm não instalou o Codex (pode ser certificado). O resto da instalação continua."
     fi
-    if ! tem "$OPENCODE" && tem npm && perguntar "Instalar o OpenCode agora?"; then
+    if ! tem "$OPENCODE" && perguntar "Instalar o OpenCode agora?"; then
       info "Instalando o OpenCode…"
       if ! rodar bash -o pipefail -c 'curl -fsSL https://opencode.ai/v2/install | bash'; then
         if tem npm; then
@@ -467,31 +472,19 @@ if [ "$IA" = 1 ]; then
         fi
       fi
     fi
-    if ! tem "$OPENCODE" && ! tem npm; then
-      aviso "sem npm, pulei o OpenCode. Use o binário standalone em https://opencode.ai/docs."
-    fi
   fi
   MCP_OK=1
   rodar clipator mcp registrar || { MCP_OK=0; aviso "não consegui registrar o MCP. Rode 'clipator mcp registrar' depois."; }
-  OPENCODE_MCP_OK=0
-  if tem "$OPENCODE"; then
-    if rodar "$OPENCODE" mcp add --global clipator -- clipator -w "$WS" mcp; then
-      OPENCODE_MCP_OK=1
-    else
-      aviso "não consegui registrar o MCP no OpenCode. Rode '$OPENCODE mcp add --global clipator -- clipator -w $WS mcp' depois."
-    fi
-  fi
+  # `clipator mcp registrar` já registra nos três (Claude Code, Codex e OpenCode); o código de saída cobre todos.
   IAS=""; tem claude && IAS="Claude Code"; tem codex && IAS="${IAS:+$IAS e }Codex"; tem "$OPENCODE" && IAS="${IAS:+$IAS e }OpenCode"
-  TODOS_OK=1; [ "$MCP_OK" = 1 ] || TODOS_OK=0
-  if tem "$OPENCODE" && [ "$OPENCODE_MCP_OK" != 1 ]; then TODOS_OK=0; fi
   if [ -z "$IAS" ]; then marcar aviso "IA" "nenhuma instalada · opcional, funciona sem"
-  elif [ "$TODOS_OK" = 1 ]; then marcar ok "IA" "$IAS · MCP registrado"
+  elif [ "$MCP_OK" = 1 ]; then marcar ok "IA" "$IAS · MCP registrado"
   else marcar aviso "IA" "$IAS · o MCP não foi registrado em todos"; fi
   tem claude && info "Para entrar na sua conta: rode 'claude' uma vez."
   tem codex && info "Para entrar na sua conta: rode 'codex login' uma vez."
   if tem "$OPENCODE"; then
     if opencode_logado; then info "OpenCode: login detectado."
-    else info "Para entrar na sua conta: rode '$OPENCODE auth login' uma vez."; fi
+    else info "OpenCode: nenhum login de provedor encontrado. Se ele já responde (por exemplo, com os modelos grátis), está pronto; para usar a conta de um provedor, rode '$OPENCODE auth login'."; fi
   fi
 fi
 

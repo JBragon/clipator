@@ -397,17 +397,20 @@ _NOMES = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 
 
 class AdapterComReserva(AdapterIA):
-    """Usa a IA configurada e, se ela não estiver instalada ou estiver sem login, a outra CLI.
+    """Usa a IA configurada e, se ela não estiver instalada, a outra CLI instalada e logada.
 
-    Só troca por falta de instalação ou de login; qualquer outro erro sobe como veio.
+    Sem login, o motor não troca de IA sozinho: pergunta ao usuário (esperar_login), que entra de
+    novo na mesma CLI ou escolhe outra. Sem quem pergunte (CLI, MCP), o erro de login sobe.
+    Qualquer outro erro sobe como veio.
     """
 
     def __init__(self, principal: AdapterIA, reservas: list[str], timeout: int = 600,
                  log: Callable[[str], None] | None = None,
                  fabrica: Callable[[str, int], AdapterIA] | None = None,
                  logado: Callable[[str], bool | None] | None = None,
-                 esperar_login: Callable[[str], bool] | None = None):
-        """esperar_login(nome): pausa até o usuário entrar na CLI; True repete pela mesma IA."""
+                 esperar_login: Callable[[str], bool | str] | None = None):
+        """esperar_login(nome): pausa até o usuário decidir. True repete pela mesma IA; o nome de
+        outra IA (claude, codex, opencode) segue por ela; False desiste com o erro de login."""
         super().__init__(nome=principal.nome, timeout=timeout)
         self.atual = principal
         self._reservas = [r for r in reservas if r != principal.nome]
@@ -429,31 +432,41 @@ class AdapterComReserva(AdapterIA):
                 return True
         return False
 
+    def _usar_escolhida(self, nome: str) -> None:
+        """A IA que o usuário escolheu no aviso de login."""
+        alt = self._fabrica(nome, self.timeout)
+        if not alt.disponivel():
+            raise ErroIA(f"{_NOMES.get(nome, nome)} não está instalado. Instale e faça login, ou escolha outra IA.")
+        self._log(f"{_NOMES.get(self.atual.nome, self.atual.nome)} sem login; usando o {_NOMES.get(nome, nome)}, "
+                  "como você escolheu")
+        self.atual, self.nome = alt, alt.nome
+        self._reservas = [r for r in self._reservas if r != nome]
+
     def run_json(self, prompt: str, schema: dict, cancelar: threading.Event | None = None,
                  ao_evento: AoEvento | None = None) -> Any:
         if not self.atual.disponivel() and not self._trocar("não instalado"):
             raise ErroIA(f"A IA '{self.atual.nome}' não está instalada. Instale e faça login, ou use o modo sem IA.")
-        try:
-            return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
-        except ErroLoginIA:
-            if self._esperar_login is not None and self._esperar_login(self.atual.nome):
-                esperou = True
-            elif not self._trocar("sem login"):
-                raise
-            else:
-                esperou = False
-        if esperou:
+        tentativas = 0
+        while True:
             try:
                 return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
             except ErroLoginIA:
-                if not self._trocar("continua sem login"):
+                tentativas += 1
+                if self._esperar_login is None or tentativas > 3:
                     raise
-        return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
+                escolha = self._esperar_login(self.atual.nome)
+                if escolha is True:
+                    continue
+                if isinstance(escolha, str) and escolha in _NOMES and escolha != self.atual.nome:
+                    self._usar_escolhida(escolha)
+                    continue
+                raise
 
 
 def adaptador_com_reserva(nome: str, timeout: int = 600, log: Callable[[str], None] | None = None,
-                          esperar_login: Callable[[str], bool] | None = None) -> AdapterIA:
-    """A IA configurada com a outra CLI de reserva; com a IA desligada, devolve o adaptador nulo."""
+                          esperar_login: Callable[[str], bool | str] | None = None) -> AdapterIA:
+    """A IA configurada com as outras CLIs de reserva (só para quando ela não está instalada);
+    com a IA desligada, devolve o adaptador nulo."""
     if nome not in _NOMES:
         return adaptador(nome, timeout)
     return AdapterComReserva(adaptador(nome, timeout), [n for n in _NOMES if n != nome], timeout, log,
@@ -483,7 +496,10 @@ def logado_na_cli(nome: str) -> bool | None:
             dados = json.loads(r.stdout or "[]")
             if not isinstance(dados, list):
                 return None
-            return any(isinstance(x, dict) and x.get("connections") for x in dados)
+            # Sem conta de provedor não quer dizer sem acesso: os modelos grátis do OpenCode
+            # podem responder sem `auth login`. Nesse caso fica None (não deu para saber), e não
+            # "não logado"; se faltar login de verdade, o erro aparece na hora e o usuário decide.
+            return True if any(isinstance(x, dict) and x.get("connections") for x in dados) else None
     except Exception:
         return None
     return None

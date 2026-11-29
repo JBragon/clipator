@@ -117,6 +117,10 @@ opencode auth login
 
 No Windows, use `npm.cmd`: a política padrão bloqueia `npm.ps1`. Se o npm falhar por certificado, o instalador avisa e continua; rode o comando de novo depois de resolver a rede. O OpenCode também tem binário standalone em [opencode.ai/docs](https://opencode.ai/docs) (gerenciadores de pacote não são suportados no Windows).
 
+**Privacidade no OpenCode:** o texto que a IA recebe (transcrição, títulos, regras do canal) vai para o provedor configurado no OpenCode. Nos modelos grátis, esse provedor pode ser de terceiros, com uma política de dados diferente da das assinaturas do Claude e do Codex. Confira qual modelo o OpenCode está usando antes de mandar conteúdo que você não quer compartilhar.
+
+**Sem login:** se a IA escolhida perder o login no meio de um job, o Clipator para e pergunta. Você entra de novo ou escolhe outra IA instalada. Ele nunca manda o texto para outra IA sem você escolher.
+
 - **Dentro do motor**, a IA só recebe texto (transcrição, títulos, regras do canal) e devolve JSON conferido por schema, sempre pelo mesmo adaptador ([motor/src/clipator/ai/adapter.py](motor/src/clipator/ai/adapter.py)). Ela reordena os candidatos, sugere títulos, frases de thumbnail e descrições, planeja as cenas da direção de arte e faz a revisão antes de publicar. Sem IA, cada etapa tem um caminho local. O headless do OpenCode usa `opencode run --format json` (NDJSON, sem evento `result`; o fim vem pelo código de saída).
 - **No app**, o painel de conversa e o terminal abrem o agente escolhido na pasta do projeto, sem flags que pulem as permissões. Para o OpenCode, o chat usa `opencode acp` (ACP v1). Você aprova cada comando.
 - **Pelo MCP**, os três agentes controlam o Clipator inteiro. Depois do instalador, é só pedir: "clipa esse link no canal do podcast, estilo impacto, 5 cortes". Para registrar de novo, use `clipator mcp registrar` e, só para o OpenCode, `opencode mcp add --global clipator -- clipator -w <workspace> mcp`. Para desinstalar, `clipator desinstalar` mais `.\install.ps1 -Desinstalar` (Windows) ou `./install.sh --desinstalar` (Mac/Linux) tiram o registro dos três.

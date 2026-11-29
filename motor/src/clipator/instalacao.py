@@ -286,9 +286,18 @@ def _objeto_jsonc(texto: str, chave: str, pai: tuple[int, int, int] | None = Non
     return None
 
 
-def _servidores_opencode(texto: str) -> tuple[int, int, int] | None:
-    mcp = _objeto_jsonc(texto, "mcp")
-    return _objeto_jsonc(texto, "servers", mcp) if mcp else None
+# O OpenCode documenta os servidores direto em `mcp` (`mcp.clipator`); versões que gravam em
+# `mcp.servers.clipator` também são aceitas. Os dois caminhos são conferidos e limpos.
+_CAMINHOS_MCP_OPENCODE: tuple[tuple[str, ...], ...] = (("mcp",), ("mcp", "servers"))
+
+
+def _pai_jsonc(texto: str, caminho: tuple[str, ...]) -> tuple[int, int, int] | None:
+    pai: tuple[int, int, int] | None = None
+    for parte in caminho:
+        pai = _objeto_jsonc(texto, parte, pai)
+        if pai is None:
+            return None
+    return pai
 
 
 def mcp_opencode_registrado() -> bool:
@@ -296,8 +305,11 @@ def mcp_opencode_registrado() -> bool:
     if not cfg.is_file():
         return False
     texto = cfg.read_text(encoding="utf-8", errors="replace")
-    servidores = _servidores_opencode(texto)
-    return bool(servidores and _objeto_jsonc(texto, "clipator", servidores))
+    for caminho in _CAMINHOS_MCP_OPENCODE:
+        pai = _pai_jsonc(texto, caminho)
+        if pai and _objeto_jsonc(texto, "clipator", pai):
+            return True
+    return False
 
 
 def _remover_chave_jsonc(texto: str, chave: str, caminho: tuple[str, ...] = ()) -> str:
@@ -327,9 +339,12 @@ def remover_opencode() -> bool:
     if not cfg.is_file():
         return False
     antes = cfg.read_text(encoding="utf-8", errors="replace")
-    depois = _remover_chave_jsonc(antes, "clipator", ("mcp", "servers"))
+    depois = antes
+    for caminho in _CAMINHOS_MCP_OPENCODE:
+        depois = _remover_chave_jsonc(depois, "clipator", caminho)
     if depois == antes:
         return False
+    cfg.with_name(cfg.name + ".bak-clipator").write_text(antes, encoding="utf-8")
     cfg.write_text(depois.rstrip() + "\n", encoding="utf-8")
     return True
 

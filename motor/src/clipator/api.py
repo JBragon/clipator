@@ -1482,8 +1482,11 @@ def criar_app(servico: Servico | None = None, token: str | None = None) -> FastA
         return {"ok": srv.fila.cancelar(jid)}
 
     @app.post("/api/jobs/{jid}/usar-outra-ia", dependencies=dep)
-    def usar_outra_ia(jid: str) -> dict:
-        return {"ok": srv.fila.usar_outra_ia(jid)}
+    def usar_outra_ia(jid: str, agente: str) -> dict:
+        """O job parado sem login segue pela IA que o usuário escolheu no aviso."""
+        if agente not in ("claude", "codex", "opencode"):
+            raise HTTPException(400, "Escolha Claude Code, Codex ou OpenCode")
+        return {"ok": srv.fila.usar_outra_ia(jid, agente)}
 
     @app.websocket("/api/eventos")
     async def eventos(sock: WebSocket) -> None:
