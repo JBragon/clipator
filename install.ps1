@@ -3,9 +3,11 @@
 #   irm https://raw.githubusercontent.com/JBragon/clipator/main/install.ps1 | iex
 #   .\install.ps1                     (de dentro de uma cópia do repositório: instala o motor dela)
 #
-# Opções: -Sim (não pergunta nada e não instala Claude Code nem Codex), -SemApp, -ReinstalarApp, -SemHyperFrames, -SemModelos, -SemIA
+# Opções: -Sim (não pergunta nada e não instala Claude Code, Codex nem OpenCode), -SemApp, -ReinstalarApp,
+# -SemHyperFrames, -SemModelos, -SemIA, -Desinstalar (tira os registros e componentes)
 # Pelo `irm | iex`, use variáveis: $env:CLIPATOR_SIM = "1", CLIPATOR_SEM_APP, CLIPATOR_SEM_MODELOS,
-# CLIPATOR_SEM_HYPERFRAMES, CLIPATOR_SEM_IA, CLIPATOR_REINSTALAR_APP, e também CLIPATOR_FONTE e CLIPATOR_WORKSPACE.
+# CLIPATOR_SEM_HYPERFRAMES, CLIPATOR_SEM_IA, CLIPATOR_REINSTALAR_APP, CLIPATOR_DESINSTALAR, e também
+# CLIPATOR_FONTE, CLIPATOR_WORKSPACE e CLIPATOR_OPENCODE (caminho do binário do OpenCode).
 #
 # Instala só para o seu usuário: uv, Python 3.12 isolado, o comando `clipator`,
 # o HyperFrames e os modelos. FFmpeg, Deno e Node.js vêm pelo winget.
@@ -15,7 +17,8 @@ param(
   [switch]$ReinstalarApp,
   [switch]$SemHyperFrames,
   [switch]$SemModelos,
-  [switch]$SemIA
+  [switch]$SemIA,
+  [switch]$Desinstalar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +40,8 @@ if ($env:CLIPATOR_SEM_HYPERFRAMES -eq '1') { $SemHyperFrames = $true }
 if ($env:CLIPATOR_SEM_MODELOS -eq '1') { $SemModelos = $true }
 if ($env:CLIPATOR_SEM_IA -eq '1') { $SemIA = $true }
 if ($env:CLIPATOR_REINSTALAR_APP -eq '1') { $ReinstalarApp = $true }
+if ($env:CLIPATOR_DESINSTALAR -eq '1') { $Desinstalar = $true }
+$OpencodeExe = if ($env:CLIPATOR_OPENCODE) { $env:CLIPATOR_OPENCODE } else { 'opencode' }
 
 # ---- tela ---------------------------------------------------------------------
 # Num console, cada etapa vira uma linha com √ e a etapa atual fica numa barra que se
@@ -143,6 +148,71 @@ function Falha($t) {
 }
 function Tem($nome) { [bool](Get-Command $nome -ErrorAction SilentlyContinue) }
 
+# OpenCode: o binário pode vir de CLIPATOR_OPENCODE. Nada de token entra no Clipator.
+function Opencode-Logado {
+  if (-not (Tem $OpencodeExe)) { return $false }
+  try {
+    Registrar ('$ ' + $OpencodeExe + ' auth list --format json')
+    $txt = (& $OpencodeExe auth list --format json 2>$null | Out-String).Trim()
+    Registrar $txt
+    if ($LASTEXITCODE -ne 0 -or -not $txt) {
+      $txt = (& $OpencodeExe auth list 2>$null | Out-String).Trim()
+      if ($LASTEXITCODE -ne 0 -or -not $txt) { return $false }
+    }
+    return (($txt -match '[\{\[]') -and ($txt -notmatch '^\s*(\[\s*\]|\{\s*\})\s*$'))
+  } catch { Registrar "    $_"; return $false }
+}
+
+function Opencode-Config {
+  $pastas = @()
+  if (Tem $OpencodeExe) {
+    try {
+      $p = (& $OpencodeExe debug paths config 2>$null | Select-Object -First 1)
+      if ($p) {
+        if (Test-Path $p -PathType Leaf) { return [string]$p }
+        if (Test-Path $p -PathType Container) { $pastas += [string]$p }
+      }
+    } catch { }
+  }
+  if ($env:OPENCODE_CONFIG_DIR) { $pastas += [string]$env:OPENCODE_CONFIG_DIR }
+  if ($env:XDG_CONFIG_HOME) { $pastas += (Join-Path $env:XDG_CONFIG_HOME 'opencode') }
+  if ($env:APPDATA) { $pastas += (Join-Path $env:APPDATA 'opencode') }
+  $pastas += (Join-Path $HOME '.config\opencode')
+  foreach ($pasta in $pastas) {
+    foreach ($nome in @('opencode.json', 'opencode.jsonc', '.opencode\opencode.json', '.opencode\opencode.jsonc')) {
+      $c = Join-Path $pasta $nome
+      if (Test-Path $c -PathType Leaf) { return $c }
+    }
+  }
+  return $null
+}
+
+function Remover-MCP-OpenCode {
+  if (-not (Tem $OpencodeExe)) { return $false }
+  Rodar $OpencodeExe @('mcp', 'remove', 'clipator')
+  if ($LASTEXITCODE -eq 0) { Info 'Registro do Clipator removido do OpenCode.'; return $true }
+  # A doc oficial manda editar o config: mcp remove não é comando documentado em todas as versões.
+  $cfg = Opencode-Config
+  if (-not $cfg) { Aviso 'não achei o config do OpenCode; remova "clipator" de mcp (ou mcp.servers) na mão.'; return $false }
+  try {
+    $obj = (Get-Content $cfg -Raw -Encoding UTF8) | ConvertFrom-Json
+  } catch {
+    Aviso 'o config do OpenCode tem comentários ou JSONC; remova "clipator" de mcp (ou mcp.servers) na mão.'
+    return $false
+  }
+  # OpenCode 2.x grava em mcp.servers.clipator; o 1.x usava mcp.clipator
+  $pais = @()
+  if ($obj.mcp -and $obj.mcp.PSObject.Properties['clipator']) { $pais += $obj.mcp }
+  if ($obj.mcp -and $obj.mcp.servers -and $obj.mcp.servers.PSObject.Properties['clipator']) { $pais += $obj.mcp.servers }
+  if (-not $pais) { return $false }
+  $bak = "$cfg.bak-clipator"
+  Copy-Item $cfg $bak -Force
+  foreach ($pai in $pais) { $pai.PSObject.Properties.Remove('clipator') }
+  [IO.File]::WriteAllText($cfg, ($obj | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding($false)))
+  Info "mcp remove indisponível; removi a entrada do config. Backup: $bak"
+  return $true
+}
+
 # Verificação: cada item termina com um estado, mostrado no fim. Rodar o instalador de
 # novo confere tudo outra vez e só instala o que falta.
 $Verif = New-Object System.Collections.ArrayList
@@ -243,6 +313,26 @@ function Corrigir-PathWinget {
       Atualizar-Path
     }
   }
+}
+
+# ---- desinstalação -------------------------------------------------------------
+# O motor já tira Claude e Codex em `clipator desinstalar`; aqui completamos o OpenCode.
+if ($Desinstalar) {
+  Banner
+  Passo 'Desinstalação do Clipator'
+  Atualizar-Path
+  if (Tem 'clipator') {
+    Rodar 'clipator' @('desinstalar')
+    if ($LASTEXITCODE -ne 0) { Aviso 'o clipator desinstalar falhou; continuei com a remoção do registro do OpenCode.' }
+  } else {
+    Aviso 'o comando clipator não está no PATH; tentei remover só o registro do OpenCode.'
+  }
+  [void](Remover-MCP-OpenCode)
+  Fechar-Etapa
+  Write-Host ''
+  Info ' Para tirar o próprio comando: uv tool uninstall clipator'
+  Info ' Seu workspace e suas skills ficaram onde estavam.'
+  exit 0
 }
 
 function Instalar-Winget($id, $nome) {
@@ -393,33 +483,60 @@ if (-not $SemModelos) {
   } else { Marcar 'ok' 'Modelos' 'conferidos e prontos para usar offline' }
 }
 
-# ---- 7. Claude Code e Codex -----------------------------------------------------
+# ---- 7. Claude Code, Codex e OpenCode -------------------------------------------
 if (-not $SemIA) {
-  Passo 'IA (Claude Code ou Codex)'
-  if (-not (Tem 'claude') -and -not (Tem 'codex')) {
-    Info 'O Clipator funciona sem IA, mas fica melhor com o Claude Code ou o Codex da sua assinatura.'
-    if ($Sim) {
-      Info 'Para instalar depois: irm https://claude.ai/install.ps1 | iex   (ou: npm install -g @openai/codex)'
-    } elseif (Perguntar 'Instalar o Claude Code agora?') {
+  Passo 'IA (Claude Code, Codex ou OpenCode)'
+  $TemClaude = Tem 'claude'; $TemCodex = Tem 'codex'; $TemOpencode = Tem $OpencodeExe
+  if (-not $TemClaude -and -not $TemCodex -and -not $TemOpencode) {
+    Info 'O Clipator funciona sem IA, mas fica melhor com Claude Code, Codex ou OpenCode da sua conta.'
+  }
+  if ($Sim) {
+    Info 'Depois: irm https://claude.ai/install.ps1 | iex; npm.cmd install -g @openai/codex; npm.cmd install -g @opencode/cli'
+  } else {
+    if (-not $TemClaude -and (Perguntar 'Instalar o Claude Code agora?')) {
       Info 'Instalando o Claude Code…'
       Rodar 'powershell' @('-NoProfile', '-ExecutionPolicy', 'ByPass', '-Command', 'irm https://claude.ai/install.ps1 | iex')
-      if ($LASTEXITCODE -ne 0) { Aviso 'a instalação do Claude Code falhou.' }
+      if ($LASTEXITCODE -ne 0) { Aviso 'a instalação do Claude Code falhou. O resto da instalação continua.' }
       Atualizar-Path
-    } elseif ((Tem 'npm.cmd') -and (Perguntar 'Instalar o Codex agora?')) {
+      $TemClaude = Tem 'claude'
+    }
+    if (-not $TemCodex -and (Tem 'npm.cmd') -and (Perguntar 'Instalar o Codex agora?')) {
       Info 'Instalando o Codex…'
       Rodar 'npm.cmd' @('install', '-g', '@openai/codex')
+      if ($LASTEXITCODE -ne 0) { Aviso 'o npm não instalou o Codex (pode ser certificado). O resto da instalação continua.' }
       Atualizar-Path
+      $TemCodex = Tem 'codex'
+    }
+    if (-not $TemOpencode -and (Tem 'npm.cmd') -and (Perguntar 'Instalar o OpenCode agora?')) {
+      Info 'Instalando o OpenCode…'
+      Rodar 'npm.cmd' @('install', '-g', '@opencode/cli')
+      if ($LASTEXITCODE -ne 0) {
+        Aviso 'o npm não instalou o OpenCode (pode ser falha de certificado ou o npm.cmd não estar no PATH). O resto da instalação continua.'
+      }
+      Atualizar-Path
+      $TemOpencode = Tem $OpencodeExe
+    }
+    if (-not $TemOpencode -and -not (Tem 'npm.cmd')) {
+      Aviso 'sem npm.cmd, pulei o OpenCode. Use o binário standalone em https://opencode.ai/docs.'
     }
   }
   Rodar 'clipator' @('mcp', 'registrar')
   $McpOk = ($LASTEXITCODE -eq 0)
   if (-not $McpOk) { Aviso "não consegui registrar o MCP. Rode 'clipator mcp registrar' depois." }
-  $Ias = @(); if (Tem 'claude') { $Ias += 'Claude Code' }; if (Tem 'codex') { $Ias += 'Codex' }
+  # `clipator mcp registrar` já registra nos três (Claude Code, Codex e OpenCode); o código de saída cobre todos.
+  $Ias = @()
+  if (Tem 'claude') { $Ias += 'Claude Code' }
+  if (Tem 'codex') { $Ias += 'Codex' }
+  if (Tem $OpencodeExe) { $Ias += 'OpenCode' }
   if (-not $Ias) { Marcar 'aviso' 'IA' 'nenhuma instalada · opcional, funciona sem' }
   elseif ($McpOk) { Marcar 'ok' 'IA' (($Ias -join ' e ') + ' · MCP registrado') }
-  else { Marcar 'aviso' 'IA' (($Ias -join ' e ') + ' · o MCP não foi registrado') }
+  else { Marcar 'aviso' 'IA' (($Ias -join ' e ') + ' · o MCP não foi registrado em todos') }
   if (Tem 'claude') { Info "Para entrar na sua conta: rode 'claude' uma vez." }
   if (Tem 'codex') { Info "Para entrar na sua conta: rode 'codex login' uma vez." }
+  if (Tem $OpencodeExe) {
+    if (Opencode-Logado) { Info 'OpenCode: login detectado.' }
+    else { Info "OpenCode: sem conta de provedor, só os modelos grátis (não precisam de conta). Para usar a conta de um provedor, rode '$OpencodeExe auth login'." }
+  }
 }
 
 # ---- 8. app de desktop ----------------------------------------------------------
@@ -506,5 +623,6 @@ Write-Host @'
       clipator canal criar "Outro canal"
 
     Abra um PowerShell novo se o comando clipator não for encontrado.
-    Para desinstalar: clipator desinstalar; uv tool uninstall clipator
+    Para escolher o agente: Configurações → Agente (Claude Code, Codex ou OpenCode).
+    Para desinstalar: .\install.ps1 -Desinstalar; uv tool uninstall clipator
 '@

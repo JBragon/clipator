@@ -35,10 +35,10 @@ CHIPS = ("mais dinâmico", "menos texto", "cenas maiores", "seguir mais a fala",
 
 
 class SemIA(RuntimeError):
-    """O recurso usa a IA integrada e não há Claude Code nem Codex disponível."""
+    """O recurso usa a IA integrada e não há Claude Code, Codex nem OpenCode disponível."""
 
 
-MSG_SEM_IA = ("Isso usa a IA integrada: instale e entre no Claude Code ou no Codex (Configurações > IA) "
+MSG_SEM_IA = ("Isso usa a IA integrada: instale e entre no Claude Code, no Codex ou no OpenCode (Configurações > IA) "
               "e tente de novo.")
 
 

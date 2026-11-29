@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Api, Clip } from '../api'
 import { useT } from '../i18n'
-import { ponte } from '../ponte'
+import { NOMES_AGENTES, ponte, type AgenteIA } from '../ponte'
 import type { PedidoConversa } from './ConversaIA'
 import { confirmar } from './Confirmar'
 
 type InfoAgente = { nome: string; instalado: boolean; mcp: boolean | null }
 type Versao = { id: string; videos: string[]; notas: string; pedido: boolean; escolhido: string | null }
 
-// "Editar com IA": abre o Claude Code ou o Codex do usuário num terminal, na pasta do clip,
+// "Editar com IA": abre Claude Code, Codex ou OpenCode do usuário num terminal, na pasta do clip,
 // com um pedido.md pronto. Fora do núcleo: o motor só prepara e depois lista o que foi gravado.
 export function EditarComIA(props: { api: Api; base: string; clip: Clip; aoMudar(): void; conversar(p: PedidoConversa): Promise<string> }): React.JSX.Element {
   const { api, base, clip, aoMudar, conversar } = props
@@ -46,7 +46,7 @@ export function EditarComIA(props: { api: Api; base: string; clip: Clip; aoMudar
   // no app a conversa abre no painel do passo 3; fora dele, num terminal externo
   const enviar = async (modo: 'abrir' | 'continuar'): Promise<void> => {
     try {
-      setMsg(await conversar({ alvo: { tipo: 'clip', clip: clip.id }, agente: agente as 'claude' | 'codex', modo, pedido }))
+      setMsg(await conversar({ alvo: { tipo: 'clip', clip: clip.id }, agente: agente as AgenteIA, modo, pedido }))
       if (ponte.ia) setAberto(false)
       carregarVersoes()
     } catch (e) {
@@ -110,7 +110,7 @@ export function EditarComIA(props: { api: Api; base: string; clip: Clip; aoMudar
       {clip.pedido_ia && (
         <div className="versao-ia">
           <div className="linha">
-            <strong>{clip.pedido_ia.enviado ? t.pedidoEnviado(clip.pedido_ia.agente === 'codex' ? 'Codex' : 'Claude Code') : t.pedidoGuardado}</strong>
+            <strong>{clip.pedido_ia.enviado ? t.pedidoEnviado(NOMES_AGENTES[clip.pedido_ia.agente]) : t.pedidoGuardado}</strong>
             <span className="espaco" style={{ flex: 1 }} />
             <button onClick={() => void conversaDoPasso2()}>{clip.pedido_ia.enviado ? t.reabrirConversa : t.abrirConversa}</button>
           </div>

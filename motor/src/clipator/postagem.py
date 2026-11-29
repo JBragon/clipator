@@ -194,7 +194,7 @@ def prompt_postagem(clip: Clip, texto: str, canal_md: str, extras: str) -> str:
 
 
 def gerar(projeto: ProjetoWS, clip_id: str, usar_ia: bool = False, cancelar: threading.Event | None = None,
-          esperar_login: Callable[[str], bool] | None = None) -> dict[str, dict[str, Any]]:
+          esperar_login: Callable[[str], bool | str] | None = None) -> dict[str, dict[str, Any]]:
     """Monta, valida e salva os pacotes das plataformas do formato do clip. Devolve {plataforma: pacote}."""
     from . import skills
     from .ai.adapter import CacheIA, ErroIA, adaptador_com_reserva, chamar

@@ -1,16 +1,21 @@
-// Conversas com o Claude Code ou o Codex do usuário dentro do app: cada uma é um pty (node-pty)
-// que vive aqui no processo principal. A tela (xterm.js) pode fechar e voltar; a conversa continua.
+// Conversas com Claude Code, Codex ou OpenCode do usuário dentro do app: cada uma é um pty
+// (node-pty) que vive aqui no processo principal. A tela (xterm.js) pode fechar e voltar; a
+// conversa continua.
 //
-// Segurança: só roda `claude` ou `codex` (o executável achado no PATH ou em CLIPATOR_CLAUDE /
-// CLIPATOR_CODEX), com uma lista de argumentos montada aqui, a frase fixa que o motor devolve e
-// uma pasta dentro do workspace. Nada passa por shell e não há flags que pulem as permissões.
+// Segurança: só roda `claude`, `codex` ou `opencode` (o executável achado no PATH ou em
+// CLIPATOR_CLAUDE / CLIPATOR_CODEX / CLIPATOR_OPENCODE), com uma lista de argumentos montada aqui,
+// a frase fixa que o motor devolve e uma pasta dentro do workspace. Nada passa por shell e não há
+// flags que pulem as permissões.
 
 import { spawn as spawnPty, type IPty } from 'node-pty'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { join, relative, resolve, isAbsolute } from 'node:path'
+import { argumentos, nomeAgente, type Agente } from './agentes'
 
-export type Agente = 'claude' | 'codex'
+export type { Agente }
+export { argumentos, nomeAgente }
+
 export type PedidoSessao = { agente: Agente; modo: 'abrir' | 'continuar'; cwd: string; frase: string; titulo: string; alvo: string }
 export type InfoSessao = { id: string; agente: Agente; modo: string; cwd: string; titulo: string; alvo: string; viva: boolean; criada: number; codigo?: number }
 
@@ -39,12 +44,6 @@ export function resolverCli(agente: Agente): string | null {
   return acharNoPath(agente)
 }
 
-// os mesmos comandos do motor (edicao_ia.comando)
-export function argumentos(agente: Agente, modo: 'abrir' | 'continuar', frase: string): string[] {
-  if (agente === 'claude') return modo === 'continuar' ? ['--continue', frase] : [frase]
-  return modo === 'continuar' ? ['resume', '--last', frase] : [frase]
-}
-
 function dentro(pasta: string, raiz: string): boolean {
   const rel = relative(resolve(raiz), resolve(pasta))
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
@@ -52,12 +51,12 @@ function dentro(pasta: string, raiz: string): boolean {
 
 export function abrirSessao(p: PedidoSessao, workspace: string, cols: number, rows: number, aoDados: (id: string, d: string, total: number) => void,
   aoSair: (id: string, codigo: number) => void): InfoSessao {
-  if (p.agente !== 'claude' && p.agente !== 'codex') throw new Error('Só Claude Code ou Codex.')
+  if (p.agente !== 'claude' && p.agente !== 'codex' && p.agente !== 'opencode') throw new Error('Só Claude Code, Codex ou OpenCode.')
   if (p.modo !== 'abrir' && p.modo !== 'continuar') throw new Error('Modo inválido.')
   if (!FRASE.test(p.frase)) throw new Error('Frase inicial inesperada.')
   if (!workspace || !dentro(p.cwd, workspace) || !existsSync(p.cwd)) throw new Error('A pasta da conversa precisa estar dentro do workspace.')
   const exe = resolverCli(p.agente)
-  if (!exe) throw new Error(`${p.agente === 'claude' ? 'Claude Code' : 'Codex'} não está instalado.`)
+  if (!exe) throw new Error(`${nomeAgente(p.agente)} não está instalado.`)
   const pty = spawnPty(exe, argumentos(p.agente, p.modo, p.frase), {
     name: 'xterm-256color',
     cols: Math.max(20, Math.floor(cols) || 100),

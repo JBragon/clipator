@@ -1,19 +1,23 @@
-// Conversa estilizada com o Claude Code ou o Codex do usuário (painel do passo 3).
+// Conversa estilizada com Claude Code, Codex ou OpenCode do usuário (painel do passo 3).
 //
 // - Claude Code: `claude -p` com entrada e saída em stream-json. Os pedidos de permissão chegam
 //   pelo mesmo canal (control_request "can_use_tool") e o app responde com o que o usuário clicou.
 // - Codex: `codex app-server` (JSON-RPC por stdin/stdout, o mesmo que a extensão do VS Code usa).
 //   Aprovações de comando e de arquivo chegam como pedidos do servidor e esperam o usuário.
+// - OpenCode: `opencode acp` (Agent Client Protocol, JSON-RPC 2.0 por linhas). `session/new` abre,
+//   `session/load` retoma, `session/prompt` envia e `session/request_permission` espera a decisão do usuário.
 //
-// Os dois viram a mesma lista de eventos (Evento) para a tela. O texto do usuário vai só pelo
+// Os três viram a mesma lista de eventos (Evento) para a tela. O texto do usuário vai só pelo
 // stdin, como JSON; a linha de comando tem só flags fixas. Nada de flags que pulem permissões.
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { execFile, execFileSync } from 'node:child_process'
-import { resolverCli, type Agente } from './terminal'
+import { nomeAgente, resolverCli, type Agente } from './terminal'
+import { METODO_PERMISSAO_ACP, respostaPermissaoAcp } from './acp'
 
 export type PedidoChat = { agente: Agente; modo: 'abrir' | 'continuar'; cwd: string; frase: string; titulo: string; alvo: string; modelo?: string }
 export type Decisao = 'sim' | 'nao' | 'sempre'
@@ -313,15 +317,286 @@ function abrirCodex(s: Sessao, exe: string, p: PedidoChat): ChildProcess {
   return proc
 }
 
+// ---- OpenCode (ACP, JSON-RPC 2.0 por linhas) --------------------------------------------
+// O sessionId sobrevive ao app em ~/.clipator/chat-opencode.json. Quando a CLI anuncia
+// session/list, a lista da própria CLI tem prioridade sobre esse arquivo.
+const ARQ_SESSOES_ACP = join(homedir(), '.clipator', 'chat-opencode.json')
+const chaveCwd = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+
+function carregarSessoesAcp(): Map<string, string> {
+  try {
+    const dados = JSON.parse(readFileSync(ARQ_SESSOES_ACP, 'utf8')) as Record<string, unknown>
+    return new Map(Object.entries(dados).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  } catch {
+    return new Map()
+  }
+}
+
+const sessoesAcp = carregarSessoesAcp()
+
+function salvarSessoesAcp(): void {
+  try {
+    mkdirSync(dirname(ARQ_SESSOES_ACP), { recursive: true })
+    writeFileSync(ARQ_SESSOES_ACP, JSON.stringify(Object.fromEntries(sessoesAcp), null, 2), 'utf8')
+  } catch {
+    // Sem disco, a conversa continua; só não lembra da sessão no próximo app.
+  }
+}
+
+function erroAcp(e: unknown): { texto: string; auth: boolean } {
+  const texto = String(e instanceof Error ? e.message : e)
+  const auth = /auth_required|authentication required|auth required|unauthenticated|not authenticated|login required|-32000/i.test(texto)
+  return { texto: auth ? 'OpenCode sem login. Rode opencode auth login no terminal e abra a conversa de novo.' : texto, auth }
+}
+
+function textoAcp(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.map(textoAcp).filter(Boolean).join('\n')
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, any>
+    if (o.type === 'text' && typeof o.text === 'string') return o.text
+    if (o.content !== undefined) return textoAcp(o.content)
+    if (o.text !== undefined) return String(o.text)
+  }
+  return ''
+}
+
+function estadoAcp(v: unknown): 'rodando' | 'ok' | 'erro' {
+  const s = String(v ?? '').toLowerCase()
+  if (['completed', 'success', 'ok', 'done'].includes(s)) return 'ok'
+  if (['failed', 'error', 'cancelled', 'rejected'].includes(s)) return 'erro'
+  return 'rodando'
+}
+
+function resumoAcp(nome: string, entrada: unknown): string {
+  if (entrada && typeof entrada === 'object') {
+    const o = entrada as Record<string, any>
+    const v = o.command ?? o.file_path ?? o.path ?? o.url ?? o.description
+    if (typeof v === 'string') return `${nome}: ${curto(v, 300)}`
+  }
+  const t = textoAcp(entrada) || texto(entrada)
+  return t ? `${nome}: ${curto(t, 300)}` : nome
+}
+
+function abrirOpenCode(s: Sessao, exe: string, p: PedidoChat): ChildProcess {
+  const proc = iniciar(exe, ['acp'], p.cwd)
+  let nId = 0
+  let sessaoId = ''
+  let turno = 0
+  let carregandoHistorico = false
+  const esperando = new Map<number, { ok(r: any): void; falha(e: Error): void }>()
+  const pendentes = new Map<string, { rpcId: number | string; opcoes: Record<string, any>[] }>()
+  const fila: string[] = []
+  const escrever = (o: unknown): void => {
+    proc.stdin?.write(`${JSON.stringify(o)}\n`)
+  }
+  const pedir = (method: string, params: unknown): Promise<any> => new Promise((ok, falha) => {
+    const id = ++nId
+    esperando.set(id, { ok, falha })
+    escrever({ jsonrpc: '2.0', id, method, params })
+  })
+
+  s.responder = (permId, d) => {
+    const p0 = pendentes.get(permId)
+    if (!p0) return
+    pendentes.delete(permId)
+    escrever({ jsonrpc: '2.0', id: p0.rpcId, result: respostaPermissaoAcp(p0.opcoes, d) })
+  }
+
+  const enviarAgora = (t: string): void => {
+    const inicio = Date.now()
+    const frase = t.slice(0, 20000)
+    turno++
+    emitir(s, { tipo: 'ocupado', ocupado: true })
+    pedir('session/prompt', { sessionId: sessaoId, prompt: [{ type: 'text', text: frase }] }).then((r) => {
+      const recusa = r?.stopReason === 'refusal'
+      emitir(s, { tipo: 'fim', duracao: Date.now() - inicio, erro: recusa ? 'O OpenCode recusou a resposta.' : undefined })
+      emitir(s, { tipo: 'ocupado', ocupado: false })
+    }, (e) => {
+      const erro = erroAcp(e)
+      emitir(s, { tipo: 'erro', texto: erro.texto })
+      emitir(s, { tipo: 'fim', duracao: Date.now() - inicio, erro: erro.texto })
+      emitir(s, { tipo: 'ocupado', ocupado: false })
+    })
+  }
+  s.enviar = (t) => (sessaoId ? enviarAgora(t) : fila.push(t))
+  const cancelarPermissoes = (): void => {
+    for (const [permId, p0] of pendentes) {
+      pendentes.delete(permId)
+      const ev = s.eventos.find((e) => e.tipo === 'permissao' && e.id === permId) as (Evento & { tipo: 'permissao' }) | undefined
+      if (ev) {
+        ev.resposta = 'nao'
+        emitir(s, { ...ev, resposta: 'nao' })
+      }
+      escrever({ jsonrpc: '2.0', id: p0.rpcId, result: { outcome: { outcome: 'cancelled' } } })
+    }
+  }
+  s.interromper = () => {
+    cancelarPermissoes()
+    if (sessaoId) escrever({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: sessaoId } })
+  }
+
+  createInterface({ input: proc.stdout! }).on('line', (linha) => {
+    let m: Record<string, any>
+    try {
+      m = JSON.parse(linha)
+    } catch {
+      return
+    }
+    // resposta a um pedido nosso
+    if (m.id !== undefined && !m.method) {
+      const p0 = esperando.get(m.id)
+      if (!p0) return
+      esperando.delete(m.id)
+      if (m.error) {
+        const detalhe = [m.error.code && String(m.error.code), m.error.message, m.error.data && JSON.stringify(m.error.data)]
+          .filter(Boolean).join(' | ')
+        p0.falha(new Error(detalhe || 'O OpenCode devolveu um erro.'))
+      } else p0.ok(m.result)
+      return
+    }
+    // pedido do servidor: permissão
+    if (m.id !== undefined && m.method) {
+      if (m.method === METODO_PERMISSAO_ACP) {
+        const pr = m.params ?? {}
+        const tc = pr.toolCall ?? {}
+        const nome = String(tc.kind ?? tc.name ?? tc.title ?? 'ferramenta')
+        const opcoes: Record<string, any>[] = Array.isArray(pr.options) ? pr.options : []
+        if (s.sempre.has(nome)) {
+          const op = opcoes.find((o) => ['allow_always', 'allow_once'].includes(String(o?.kind ?? '')))
+          escrever({ jsonrpc: '2.0', id: m.id, result: op?.optionId
+            ? { outcome: { outcome: 'selected', optionId: String(op.optionId) } }
+            : { outcome: { outcome: 'cancelled' } } })
+          return
+        }
+        const entrada = tc.rawInput ?? tc.arguments ?? tc.input
+        const permId = `oc-${m.id}`
+        pendentes.set(permId, { rpcId: m.id, opcoes })
+        emitir(s, { tipo: 'permissao', id: permId, nome, resumo: resumoAcp(nome, entrada), detalhe: curto(texto(entrada), 3000) })
+      } else if (!String(m.method).startsWith('session/')) {
+        escrever({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Não suportado pelo Clipator' } })
+      }
+      return
+    }
+    if (m.method === 'session/update') {
+      const u = (m.params ?? {}).update ?? {}
+      switch (u.sessionUpdate) {
+        case 'user_message_chunk': {
+          const fala = textoAcp(u.content)
+          if (!(carregandoHistorico && fala === p.frase)) emitir(s, { tipo: 'usuario', texto: fala })
+          break
+        }
+        case 'agent_message_chunk':
+          emitir(s, { tipo: 'texto', id: String(u.messageId ?? `acp-${sessaoId}-${turno}-msg`), texto: textoAcp(u.content), parcial: true })
+          break
+        case 'agent_thought_chunk':
+          emitir(s, { tipo: 'pensando', id: String(u.thoughtId ?? `acp-${sessaoId}-${turno}-thought`), texto: textoAcp(u.content), parcial: true })
+          break
+        case 'tool_call':
+        case 'tool_call_update': {
+          const id = String(u.toolCallId ?? u.id ?? 'ferramenta')
+          const entrada = u.rawInput ?? u.arguments ?? u.input
+          const diffs = Array.isArray(u.content)
+            ? u.content.flatMap((c: Record<string, any>) => (c?.type === 'diff'
+              ? [{ arquivo: String(c.path ?? c.filePath ?? ''), diff: String(c.diff ?? textoAcp(c.content) ?? '') }]
+              : []))
+            : []
+          const saida = u.result !== undefined ? texto(u.result) : textoAcp(u.content)
+          emitir(s, { tipo: 'ferramenta', id, nome: String(u.title ?? u.name ?? u.kind ?? 'ferramenta'), entrada,
+            estado: estadoAcp(u.status), saida: saida ? curto(saida, 4000) : undefined, diffs: diffs.length ? diffs : undefined })
+          break
+        }
+        case 'plan': {
+          const plano = Array.isArray(u.entries)
+            ? u.entries.map((x: Record<string, any>) => String(x?.content ?? x?.text ?? '')).filter(Boolean).join('\n')
+            : textoAcp(u.content)
+          if (plano) emitir(s, { tipo: 'pensando', id: `acp-${sessaoId}-${turno}-plano`, texto: plano, parcial: true })
+          break
+        }
+        case 'auth_required': {
+          const erro = erroAcp(texto(u))
+          emitir(s, { tipo: 'erro', texto: erro.texto })
+          break
+        }
+      }
+      return
+    }
+    if (m.method === 'error') {
+      const pr = m.params ?? {}
+      const erro = erroAcp(texto(pr.error ?? pr.message ?? pr))
+      emitir(s, { tipo: 'erro', texto: erro.texto })
+    }
+  })
+
+  // initialize -> initialized -> sessão nova ou retomada; a primeira frase entra na fila
+  void (async () => {
+    try {
+      const init = await pedir('initialize', {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'clipator', title: 'Clipator', version: '1' }
+      })
+      escrever({ jsonrpc: '2.0', method: 'initialized', params: {} })
+      const caps = init?.agentCapabilities ?? {}
+      const chave = chaveCwd(p.cwd)
+      if (p.modo === 'continuar') {
+        let anterior = sessoesAcp.get(chave)
+        if (caps.sessionCapabilities?.list) {
+          const lista = await pedir('session/list', { cwd: p.cwd }).catch(() => null)
+          const itens: Record<string, any>[] = Array.isArray(lista?.sessions) ? lista.sessions : []
+          const escolhida = itens
+            .filter((x) => !x?.cwd || chaveCwd(String(x.cwd)) === chave)
+            .sort((a, b) => String(b?.updatedAt ?? '').localeCompare(String(a?.updatedAt ?? '')))[0]
+          if (escolhida?.sessionId) anterior = String(escolhida.sessionId)
+        }
+        if (!anterior) {
+          emitir(s, { tipo: 'sistema', aviso: 'Não achei uma sessão anterior do OpenCode nesta pasta; comecei uma nova.' })
+        } else if (!caps.loadSession) {
+          emitir(s, { tipo: 'sistema', aviso: 'O OpenCode não ofereceu retomada; comecei uma conversa nova.' })
+        } else {
+          carregandoHistorico = true
+          const carregada = await pedir('session/load', { sessionId: anterior, cwd: p.cwd, mcpServers: [] })
+            .catch(() => null)
+            .finally(() => { carregandoHistorico = false })
+          if (carregada !== null) {
+            sessaoId = String(carregada?.sessionId ?? anterior)
+            sessoesAcp.set(chave, sessaoId)
+            salvarSessoesAcp()
+          } else {
+            sessoesAcp.delete(chave)
+            salvarSessoesAcp()
+            emitir(s, { tipo: 'sistema', aviso: 'Não consegui retomar a conversa anterior; comecei uma nova.' })
+          }
+        }
+      }
+      if (!sessaoId) {
+        const r = await pedir('session/new', { cwd: p.cwd, mcpServers: [] })
+        sessaoId = String(r?.sessionId ?? '')
+        if (sessaoId) {
+          sessoesAcp.set(chave, sessaoId)
+          salvarSessoesAcp()
+        }
+      }
+      emitir(s, { tipo: 'sistema', sessao: sessaoId })
+      for (const t of fila.splice(0)) enviarAgora(t)
+    } catch (e) {
+      const erro = erroAcp(e)
+      emitir(s, { tipo: 'erro', texto: `Não consegui iniciar: ${erro.texto}` })
+      emitir(s, { tipo: 'ocupado', ocupado: false })
+    }
+  })()
+  return proc
+}
+
 // ---- sessões ----------------------------------------------------------------------------
 export function abrirChat(p: PedidoChat, workspace: string): InfoChat {
-  if (p.agente !== 'claude' && p.agente !== 'codex') throw new Error('Só Claude Code ou Codex.')
+  if (p.agente !== 'claude' && p.agente !== 'codex' && p.agente !== 'opencode') throw new Error('Só Claude Code, Codex ou OpenCode.')
   if (p.modo !== 'abrir' && p.modo !== 'continuar') throw new Error('Modo inválido.')
   if (!FRASE.test(p.frase)) throw new Error('Frase inicial inesperada.')
   if (p.modelo && !MODELO.test(p.modelo)) throw new Error('Modelo inválido.')
   if (!workspace || !dentro(p.cwd, workspace) || !existsSync(p.cwd)) throw new Error('A pasta da conversa precisa estar dentro do workspace.')
   const exe = resolverCli(p.agente)
-  if (!exe) throw new Error(`${p.agente === 'claude' ? 'Claude Code' : 'Codex'} não está instalado.`)
+  if (!exe) throw new Error(`${nomeAgente(p.agente)} não está instalado.`)
   const id = `chat${++seq}-${Date.now().toString(36)}`
   const s = {
     id, agente: p.agente, titulo: String(p.titulo).slice(0, 120), alvo: String(p.alvo).slice(0, 200), cwd: p.cwd,
@@ -329,7 +604,7 @@ export function abrirChat(p: PedidoChat, workspace: string): InfoChat {
     responder: () => undefined, enviar: () => undefined, interromper: () => undefined
   } as unknown as Sessao
   sessoes.set(id, s)
-  s.proc = p.agente === 'claude' ? abrirClaude(s, exe, p) : abrirCodex(s, exe, p)
+  s.proc = p.agente === 'claude' ? abrirClaude(s, exe, p) : p.agente === 'codex' ? abrirCodex(s, exe, p) : abrirOpenCode(s, exe, p)
   let erros = ''
   s.proc.stderr?.on('data', (b: Buffer) => {
     erros = (erros + b.toString('utf-8')).slice(-2000)

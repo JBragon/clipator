@@ -1,7 +1,7 @@
 """Servidor MCP local (stdio) do Clipator, com o SDK oficial de MCP.
 
 Rode com `clipator mcp`. Não abre porta na rede. Permite fazer tudo pelo
-Claude Code, pelo Codex ou por qualquer cliente MCP, por exemplo:
+Claude Code, pelo Codex, pelo OpenCode ou por qualquer cliente MCP, por exemplo:
 "clipa esse link no canal do podcast, estilo impacto, 5 cortes".
 
 A lista de ferramentas segue o documento de requisitos; a estrutura (um

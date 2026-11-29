@@ -34,7 +34,7 @@ Tipos:
 | `thumbnail` | No pedido da frase-gancho e do prompt da thumbnail |
 | `estilo` | Os `.md` de `estilos/` aparecem na lista de estilos onde a skill estiver ativa |
 | `postagem` | No pedido do texto de postagem para a IA ("Gerar com IA" no passo 5, Publicação). O resumo só entra se tiver prova no corte |
-| `fluxo` | Fica disponível para o Claude Code e o Codex em `clipator://skills/<id>` |
+| `fluxo` | Fica disponível para o Claude Code, o Codex e o OpenCode em `clipator://skills/<id>` |
 
 Uma skill comum do Claude Code (só `SKILL.md` com `name` e `description`) também é aceita: entra como `fluxo`, com um aviso de que falta a ficha.
 
@@ -133,7 +133,7 @@ Cada clip do passo 4 (Clips gerados) tem o botão "🎬 Editor": prévia em cima
 
 ## Editar com IA (fora do núcleo)
 
-No passo 4, "Editar com IA" passa um clip para o **seu** Claude Code ou Codex, numa conversa no terminal. É diferente da IA que o motor usa sozinho:
+No passo 4, "Editar com IA" passa um clip para o **seu** Claude Code, Codex ou OpenCode, numa conversa no terminal. É diferente da IA que o motor usa sozinho:
 
 | | IA do motor (ranking, títulos, thumbs, postagem) | Editar com IA |
 | --- | --- | --- |

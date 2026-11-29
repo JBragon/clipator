@@ -3,7 +3,8 @@
 Claude: `claude -p --output-format json --json-schema ... --tools ""`, sem
 `--bare`, para usar a assinatura do usuário (o modo --bare exige
 ANTHROPIC_API_KEY). Codex: `codex exec --output-schema arquivo -o saida -`,
-que reaproveita o login salvo do Codex.
+que reaproveita o login salvo do Codex. OpenCode: `opencode run --format json`,
+que lê o pedido da stdin e devolve um evento JSON por linha (NDJSON).
 
 O parser tolerante de JSON foi adaptado de
 AI-Youtube-Shorts-Generator/shorts_generator/highlights.py (_parse_json_loose),
@@ -44,6 +45,7 @@ _SEM_LOGIN = re.compile(r"failed to authenticate|oauth|not logged in|authenticat
 _DICA_LOGIN = {
     "claude": "O login do Claude Code expirou. Rode claude no terminal e faça /login, ou escolha o Codex em Configurações.",
     "codex": "O Codex está sem login. Rode codex login no terminal, ou escolha o Claude em Configurações.",
+    "opencode": "O OpenCode está sem login. Rode opencode auth login no terminal, ou escolha Claude Code ou Codex em Configurações.",
 }
 
 
@@ -298,6 +300,76 @@ class CodexCLI(AdapterIA):
             return parse_json_loose(texto)
 
 
+def _mensagem_erro_opencode(erro: Any) -> str:
+    if isinstance(erro, dict):
+        for chave in ("message", "error", "detail"):
+            valor = erro.get(chave)
+            if isinstance(valor, str) and valor.strip():
+                return valor.strip()
+        return json.dumps(erro, ensure_ascii=False)[:500]
+    return str(erro or "erro sem mensagem")
+
+
+@dataclass
+class OpenCodeCLI(AdapterIA):
+    """`opencode run --format json`: NDJSON, sem evento de resultado.
+
+    O comando lê o pedido da stdin (nada de prompt na linha de comando) e o fim
+    vem do código de saída. Erro aparece como evento `error`; texto como eventos
+    `text` (e `reasoning`, quando o modelo pensa em voz alta).
+    """
+
+    nome: str = "opencode"
+    binario: str = "opencode"
+    modelo: str | None = None
+
+    def disponivel(self) -> bool:
+        return shutil.which(self.binario) is not None
+
+    def run_json(self, prompt: str, schema: dict, cancelar: threading.Event | None = None,
+                 ao_evento: AoEvento | None = None) -> Any:
+        cmd = [self.binario, "run", "--format", "json"]
+        if self.modelo:
+            cmd += ["--model", self.modelo]
+        pedido = (f"{prompt}\n\nResponda somente com JSON válido, sem texto antes nem depois, "
+                  f"seguindo exatamente este schema: {json.dumps(schema, ensure_ascii=False)}")
+        partes: list[str] = []
+        erros: list[str] = []
+
+        def linha(t: str) -> None:
+            try:
+                ev = json.loads(t)
+            except json.JSONDecodeError:
+                return
+            if not isinstance(ev, dict):
+                return
+            tipo = ev.get("type")
+            if tipo in ("text", "reasoning"):
+                parte = ev.get("part")
+                texto = str(parte.get("text") or "") if isinstance(parte, dict) else ""
+                if texto and tipo == "text":
+                    partes.append(texto)
+                if texto and ao_evento is not None:
+                    ao_evento("pensando" if tipo == "reasoning" else "texto", texto)
+            elif tipo == "error":
+                erros.append(_mensagem_erro_opencode(ev.get("error")))
+            elif tipo == "retry" and ao_evento is not None:
+                tentativa = ev.get("attempt", "?")
+                ao_evento("aviso", f"o OpenCode vai tentar de novo (tentativa {tentativa})")
+            elif tipo == "background_wait" and ao_evento is not None:
+                ao_evento("aviso", "o OpenCode está esperando trabalhos em segundo plano")
+
+        out = _rodar_linhas(cmd, pedido, self.timeout, cancelar, linha, nome=self.nome)
+        if erros:
+            mensagem = " | ".join(erros)
+            _checar_login(self.nome, mensagem)
+            raise ErroIA(f"OpenCode devolveu erro: {mensagem[:500]}")
+        texto = "".join(partes)
+        if not texto.strip():
+            raise ErroIA(f"O OpenCode não devolveu texto JSON: {out.strip()[-300:]}")
+        return parse_json_loose(texto)
+
+
 def _schema_estrito(schema: Any) -> Any:
     """O Codex (Structured Outputs da OpenAI) exige additionalProperties: false e todos os campos em required."""
     if isinstance(schema, dict):
@@ -316,24 +388,29 @@ def adaptador(nome: str, timeout: int = 600) -> AdapterIA:
         return ClaudeCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_CLAUDE", "claude"))
     if nome == "codex":
         return CodexCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_CODEX", "codex"))
+    if nome == "opencode":
+        return OpenCodeCLI(timeout=timeout, binario=os.environ.get("CLIPATOR_OPENCODE", "opencode"))
     return AdapterIA()
 
 
-_NOMES = {"claude": "Claude", "codex": "Codex"}
+_NOMES = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 
 
 class AdapterComReserva(AdapterIA):
-    """Usa a IA configurada e, se ela não estiver instalada ou estiver sem login, a outra CLI.
+    """Usa a IA configurada e, se ela não estiver instalada, a outra CLI instalada e logada.
 
-    Só troca por falta de instalação ou de login; qualquer outro erro sobe como veio.
+    Sem login, o motor não troca de IA sozinho: pergunta ao usuário (esperar_login), que entra de
+    novo na mesma CLI ou escolhe outra. Sem quem pergunte (CLI, MCP), o erro de login sobe.
+    Qualquer outro erro sobe como veio.
     """
 
     def __init__(self, principal: AdapterIA, reservas: list[str], timeout: int = 600,
                  log: Callable[[str], None] | None = None,
                  fabrica: Callable[[str, int], AdapterIA] | None = None,
                  logado: Callable[[str], bool | None] | None = None,
-                 esperar_login: Callable[[str], bool] | None = None):
-        """esperar_login(nome): pausa até o usuário entrar na CLI; True repete pela mesma IA."""
+                 esperar_login: Callable[[str], bool | str] | None = None):
+        """esperar_login(nome): pausa até o usuário decidir. True repete pela mesma IA; o nome de
+        outra IA (claude, codex, opencode) segue por ela; False desiste com o erro de login."""
         super().__init__(nome=principal.nome, timeout=timeout)
         self.atual = principal
         self._reservas = [r for r in reservas if r != principal.nome]
@@ -355,31 +432,41 @@ class AdapterComReserva(AdapterIA):
                 return True
         return False
 
+    def _usar_escolhida(self, nome: str) -> None:
+        """A IA que o usuário escolheu no aviso de login."""
+        alt = self._fabrica(nome, self.timeout)
+        if not alt.disponivel():
+            raise ErroIA(f"{_NOMES.get(nome, nome)} não está instalado. Instale e faça login, ou escolha outra IA.")
+        self._log(f"{_NOMES.get(self.atual.nome, self.atual.nome)} sem login; usando o {_NOMES.get(nome, nome)}, "
+                  "como você escolheu")
+        self.atual, self.nome = alt, alt.nome
+        self._reservas = [r for r in self._reservas if r != nome]
+
     def run_json(self, prompt: str, schema: dict, cancelar: threading.Event | None = None,
                  ao_evento: AoEvento | None = None) -> Any:
         if not self.atual.disponivel() and not self._trocar("não instalado"):
             raise ErroIA(f"A IA '{self.atual.nome}' não está instalada. Instale e faça login, ou use o modo sem IA.")
-        try:
-            return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
-        except ErroLoginIA:
-            if self._esperar_login is not None and self._esperar_login(self.atual.nome):
-                esperou = True
-            elif not self._trocar("sem login"):
-                raise
-            else:
-                esperou = False
-        if esperou:
+        tentativas = 0
+        while True:
             try:
                 return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
             except ErroLoginIA:
-                if not self._trocar("continua sem login"):
+                tentativas += 1
+                if self._esperar_login is None or tentativas > 3:
                     raise
-        return _com_eventos(self.atual, prompt, schema, cancelar, ao_evento)
+                escolha = self._esperar_login(self.atual.nome)
+                if escolha is True:
+                    continue
+                if isinstance(escolha, str) and escolha in _NOMES and escolha != self.atual.nome:
+                    self._usar_escolhida(escolha)
+                    continue
+                raise
 
 
 def adaptador_com_reserva(nome: str, timeout: int = 600, log: Callable[[str], None] | None = None,
-                          esperar_login: Callable[[str], bool] | None = None) -> AdapterIA:
-    """A IA configurada com a outra CLI de reserva; com a IA desligada, devolve o adaptador nulo."""
+                          esperar_login: Callable[[str], bool | str] | None = None) -> AdapterIA:
+    """A IA configurada com as outras CLIs de reserva (só para quando ela não está instalada);
+    com a IA desligada, devolve o adaptador nulo."""
     if nome not in _NOMES:
         return adaptador(nome, timeout)
     return AdapterComReserva(adaptador(nome, timeout), [n for n in _NOMES if n != nome], timeout, log,
@@ -391,7 +478,7 @@ def _binario(nome: str) -> str | None:
 
 
 def logado_na_cli(nome: str) -> bool | None:
-    """Só o status do login (claude auth status / codex login status); None se não deu para saber."""
+    """Só o status do login (claude/codex/opencode); None se não deu para saber."""
     exe = _binario(nome)
     if not exe:
         return False
@@ -402,6 +489,17 @@ def logado_na_cli(nome: str) -> bool | None:
         if nome == "codex":
             r = subprocess.run([exe, "login", "status"], capture_output=True, text=True, timeout=20)
             return r.returncode == 0 and "not logged" not in (r.stdout + r.stderr).lower()
+        if nome == "opencode":
+            r = subprocess.run([exe, "auth", "list", "--format", "json"], capture_output=True, text=True, timeout=20)
+            if r.returncode != 0:
+                return None
+            dados = json.loads(r.stdout or "[]")
+            if not isinstance(dados, list):
+                return None
+            # Sem conta de provedor, `auth list --format json` devolve `[]` (código da v2.4.2), e os
+            # modelos grátis do OpenCode funcionam sem conta. Nesse caso fica None (não deu para saber), e não
+            # "não logado"; se faltar login de verdade, o erro aparece na hora e o usuário decide.
+            return True if any(isinstance(x, dict) and x.get("connections") for x in dados) else None
     except Exception:
         return None
     return None
@@ -412,7 +510,7 @@ def abrir_login(nome: str) -> None:
     exe = _binario(nome)
     if not exe:
         raise ErroIA(f"{_NOMES.get(nome, nome)} não está instalado.")
-    args = [exe, "auth", "login"] if nome == "claude" else [exe, "login"]
+    args = [exe, "login"] if nome == "codex" else [exe, "auth", "login"]
     if sys.platform == "win32":
         subprocess.Popen(["cmd", "/c", subprocess.list2cmdline(args) + " & pause"],
                          creationflags=subprocess.CREATE_NEW_CONSOLE)

@@ -46,7 +46,7 @@ DESCRICAO_TIPO = {
     "ranking": "entra no pedido de ranking dos cortes para a IA",
     "thumbnail": "entra no pedido da frase e do prompt da thumbnail",
     "postagem": "orienta o texto de postagem",
-    "fluxo": "fica disponível para o Claude Code e o Codex pelo MCP",
+    "fluxo": "fica disponível para o Claude Code, o Codex e o OpenCode pelo MCP",
     "cenas": "entra no pedido das cenas da direção de arte para a IA",
     "revisao": "entra na revisão antes de publicar (nota e o que corrigir)",
     "transcricao": "junta os termos do campo termos ao glossário da transcrição",

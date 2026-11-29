@@ -27,7 +27,7 @@ Levantamento de 01/11/2026. Os 8 repositórios foram clonados e lidos; a tabela 
    # Copyright (c) 2024 OpenShorts. Ver THIRD_PARTY_NOTICES.md.
    ```
 
-3. Copie a lógica, não a infraestrutura deles: nada de billing, contas, e-mail, armazenamento em nuvem, Gemini ou APIs pagas. No Clipator, toda chamada de IA passa pelo adaptador único (Claude ou Codex).
+3. Copie a lógica, não a infraestrutura deles: nada de billing, contas, e-mail, armazenamento em nuvem, Gemini ou APIs pagas. No Clipator, toda chamada de IA passa pelo adaptador único (Claude, Codex ou OpenCode).
 
 ## Licenças: o que pode ser copiado
 
@@ -120,7 +120,7 @@ O Clipator é AGPL-3.0 (decidido em 01/11/2026), então o código dos três repo
 | `openshorts/mcp_server.py` + `mcp_stdio.py` | MCP inteiro sem SDK: initialize, tools/list, tools/call; o mesmo servidor em HTTP e em stdio | Copiar a estrutura do `clipator mcp` |
 | `openshorts/skills/openshorts/` e `.claude-plugin/plugin.json` | Skill e plugin para Claude Code | Modelo para a skill do Clipator |
 | `openshorts/integrations/chatgpt-app/` | Plugin com MCP para ChatGPT | Modelo para o lado Codex/ChatGPT |
-| `openshorts/llm_backend.py` | Saída JSON com formato forçado e fallback quando o servidor recusa o schema | Adaptar para `claude -p --json-schema` e `codex exec --output-schema` |
+| `openshorts/llm_backend.py` | Saída JSON com formato forçado e fallback quando o servidor recusa o schema | Adaptar para `claude -p --json-schema`, `codex exec --output-schema` e `opencode run --format json` |
 | `openshorts/hook_grounding.py` | Reescreve gancho e título olhando quadros quando o conteúdo está na tela | Adaptar (Claude lê imagem) |
 | `hyperframes/skills/hyperframes/`, `hyperframes-cli`, `hyperframes-registry` | Skills que ensinam Claude Code e Codex a escrever composições | Instalar junto e citar na skill "criar-estilo" |
 | `hyperframes/skills/reverse-any-video/` | Reconstrói um vídeo como projeto HyperFrames editável | Base do "criar estilo a partir de vídeo de referência" |
@@ -133,3 +133,16 @@ O Clipator é AGPL-3.0 (decidido em 01/11/2026), então o código dos três repo
 - O HyperFrames tem um comando `usage` que reporta "uso do plano", e a skill `media-use` cita recursos da HeyGen. O render local é Apache 2.0 e gratuito, mas confirme no protótipo que nenhum passo do Clipator depende de serviço pago da HeyGen.
 - Vários módulos do OpenShorts chamam Gemini (`gemini_worker.py`, `layout_picker.py`, `hook_grounding.py`). Copie só a parte local e troque a chamada pelo adaptador de IA do Clipator.
 - Os commits acima são de 01/11/2026. Antes de copiar, atualize o clone e confira se o arquivo mudou.
+
+## Fontes oficiais do OpenCode (25/11/2026)
+
+O OpenCode não é um concorrente de edição de vídeo; é o terceiro agente de IA invocado pelo Clipator. Nenhum código ou trecho de documentação foi copiado destas páginas. A atribuição dos adaptadores e o texto de licença continuam em [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+| Fonte oficial | O que foi confirmado |
+| --- | --- |
+| [Introdução e instalação](https://opencode.ai/docs) | Instalação oficial com `curl -fsSL https://opencode.ai/v2/install | bash`, `npm install -g @opencode/cli`, `bun install -g --trust @opencode/cli` e `brew install anomalyco/tap/opencode-v2`; gerenciadores de pacote não são suportados no Windows, onde vale o binário standalone ou o npm global. |
+| [CLI](https://opencode.ai/docs/cli) | `opencode run` serve para automação e roda sem abrir a interface; `opencode debug paths config` imprime o caminho do config. A página não documenta `--format json`: o formato NDJSON usado pelo adaptador vem da decisão fechada em [requisitos-arquitetura.md](requisitos-arquitetura.md). |
+| [ACP](https://opencode.ai/docs/cli/acp) | `opencode acp` roda como agente Agent Client Protocol; transporte é JSON-RPC delimitado por linha em stdin/stdout, protocolo v1, servidor privado por processo, `cwd` absoluta na criação da sessão e login `opencode auth login`. `--print-logs` manda logs para stderr. |
+| [Config](https://opencode.ai/docs/config) | Config global do usuário em `~/.config/opencode/opencode.json(c)`; servidores locais ficam em `mcp.servers.<nome>` (o 1.x usava `mcp.<nome>`, que o Clipator também aceita) com `type: "local"`, `command` em array e variáveis por `{env:NOME}`. |
+| [Servidores MCP](https://opencode.ai/docs/mcp-servers) | `opencode mcp add <nome> --global -- <comando> <args>` registra globalmente; `opencode mcp list` confere o estado. A documentação manda remover apagando a entrada de `mcp.servers` do config; `opencode mcp remove` não aparece como comando documentado, então os instaladores tentam essa forma e usam edição segura do config como fallback. |
+| [Provedores e autenticação](https://opencode.ai/docs/cli/providers) | `opencode auth login` salva a conta; `opencode auth list` mostra as contas; credenciais ficam no SQLite do OpenCode, não em arquivos do projeto. A flag `--format json` usada para detecção foi informada no contexto desta tarefa e não está detalhada nessa página. |

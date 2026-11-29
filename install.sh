@@ -4,8 +4,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/JBragon/clipator/main/install.sh | bash
 #   ./install.sh                      (de dentro de uma cópia do repositório: instala o motor dela)
 #
-# Opções: --sim (não pergunta nada e não instala Claude Code nem Codex), --sem-app, --reinstalar-app, --sem-hyperframes, --sem-modelos, --sem-ia
-# Variáveis: CLIPATOR_FONTE (de onde instalar o motor), CLIPATOR_WORKSPACE.
+# Opções: --sim (não pergunta nada e não instala Claude Code, Codex nem OpenCode), --sem-app,
+# --reinstalar-app, --sem-hyperframes, --sem-modelos, --sem-ia, --desinstalar (tira registros e componentes)
+# Variáveis: CLIPATOR_FONTE (de onde instalar o motor), CLIPATOR_WORKSPACE e CLIPATOR_OPENCODE
+# (caminho do binário do OpenCode).
 #
 # Instala só para o seu usuário: uv, Python 3.12 isolado, o comando `clipator`,
 # o HyperFrames e os modelos. Pede sudo apenas para o FFmpeg no Linux.
@@ -26,7 +28,8 @@ HF_VERSAO="0.8.229"
 NODE_MIN=22
 BASE="$HOME/.clipator"
 
-SIM=0; APP=1; REINSTALAR_APP=0; HF=1; MODELOS=1; IA=1
+SIM=0; APP=1; REINSTALAR_APP=0; HF=1; MODELOS=1; IA=1; DESINSTALAR=0
+OPENCODE="${CLIPATOR_OPENCODE:-opencode}"
 for a in "$@"; do
   case "$a" in
     --sim|-y) SIM=1 ;;
@@ -35,12 +38,14 @@ for a in "$@"; do
     --sem-hyperframes) HF=0 ;;
     --sem-modelos) MODELOS=0 ;;
     --sem-ia) IA=0 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --desinstalar) DESINSTALAR=1 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Opção desconhecida: $a" >&2; exit 2 ;;
   esac
 done
 [ "${CLIPATOR_SIM:-}" = "1" ] && SIM=1
 [ "${CLIPATOR_REINSTALAR_APP:-}" = "1" ] && REINSTALAR_APP=1
+[ "${CLIPATOR_DESINSTALAR:-}" = "1" ] && DESINSTALAR=1
 
 # ---- tela -------------------------------------------------------------------
 # Num terminal, cada etapa vira uma linha com ✓ e a etapa atual fica numa barra que se
@@ -130,6 +135,80 @@ falha() {
 }
 tem()   { command -v "$1" >/dev/null 2>&1; }
 
+# OpenCode: o binário pode vir de CLIPATOR_OPENCODE. Nada de token entra no Clipator.
+opencode_logado() {
+  tem "$OPENCODE" || return 1
+  local txt
+  printf '$ %s auth list --format json\n' "$OPENCODE" >> "$LOG"
+  txt="$("$OPENCODE" auth list --format json 2>/dev/null || true)"
+  printf '%s\n' "$txt" >> "$LOG"
+  [ -n "$txt" ] || { txt="$("$OPENCODE" auth list 2>/dev/null || true)"; printf '%s\n' "$txt" >> "$LOG"; }
+  case "$txt" in
+    ''|'[]'|'{}') return 1 ;;
+    *'{'*|*'['*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+opencode_config() {
+  local p
+  local -a pastas=()
+  if tem "$OPENCODE"; then
+    p="$("$OPENCODE" debug paths config 2>/dev/null | head -1)"
+    if [ -n "$p" ]; then
+      if [ -f "$p" ]; then printf '%s\n' "$p"; return 0; fi
+      [ -d "$p" ] && pastas+=("$p")
+    fi
+  fi
+  [ -n "${OPENCODE_CONFIG_DIR:-}" ] && pastas+=("$OPENCODE_CONFIG_DIR")
+  pastas+=("${XDG_CONFIG_HOME:-$HOME/.config}/opencode")
+  [ -n "${APPDATA:-}" ] && pastas+=("$APPDATA/opencode")
+  pastas+=("$HOME/.config/opencode")
+  for p in "${pastas[@]}"; do
+    for nome in opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; do
+      [ -f "$p/$nome" ] && { printf '%s\n' "$p/$nome"; return 0; }
+    done
+  done
+  return 1
+}
+
+remover_mcp_opencode() {
+  tem "$OPENCODE" || return 1
+  if rodar "$OPENCODE" mcp remove clipator; then info 'Registro do Clipator removido do OpenCode.'; return 0; fi
+  # A doc oficial manda editar o config: mcp remove não é comando documentado em todas as versões.
+  local cfg
+  cfg="$(opencode_config || true)"
+  if [ -z "$cfg" ]; then aviso 'não achei o config do OpenCode; remova "clipator" de mcp (ou mcp.servers) na mão.'; return 1; fi
+  if ! tem python3; then aviso 'sem python3, remova "clipator" de mcp (ou mcp.servers) no config do OpenCode na mão.'; return 1; fi
+  cp "$cfg" "$cfg.bak-clipator"
+  if python3 - "$cfg" <<'PY'
+import json, sys
+p = sys.argv[1]
+with open(p, encoding="utf-8") as f:
+    data = json.load(f)
+mcp = data.get("mcp") or {}
+achou = False
+# OpenCode 2.x grava em mcp.servers.clipator; o 1.x usava mcp.clipator
+for pai in (mcp, mcp.get("servers") if isinstance(mcp.get("servers"), dict) else {}):
+    if isinstance(pai, dict) and isinstance(pai.get("clipator"), dict):
+        del pai["clipator"]
+        achou = True
+if not achou:
+    raise SystemExit(1)
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+PY
+  then
+    info "mcp remove indisponível; removi a entrada do config. Backup: $cfg.bak-clipator"
+    return 0
+  else
+    mv "$cfg.bak-clipator" "$cfg" 2>/dev/null || true
+    aviso 'o config do OpenCode tem JSONC/comentários; remova "clipator" de mcp (ou mcp.servers) na mão.'
+    return 1
+  fi
+}
+
 # Verificação: cada item termina com um estado, mostrado no fim. Rodar o instalador de
 # novo confere tudo outra vez e só instala o que falta.
 VERIF=()
@@ -168,6 +247,25 @@ perguntar() {
 baixar() {  # baixar URL DESTINO
   if tem curl; then curl -fsSL --retry 3 "$1" -o "$2"; else wget -q "$1" -O "$2"; fi
 }
+
+# ---- desinstalação -----------------------------------------------------------
+# O motor já tira Claude e Codex em `clipator desinstalar`; aqui completamos o OpenCode.
+if [ "$DESINSTALAR" = 1 ]; then
+  banner
+  passo "Desinstalação do Clipator"
+  export PATH="$HOME/.local/bin:$BASE/node/bin:$PATH"
+  if tem clipator; then
+    rodar clipator desinstalar || aviso "o clipator desinstalar falhou; continuei com a remoção do registro do OpenCode."
+  else
+    aviso "o comando clipator não está no PATH; tentei remover só o registro do OpenCode."
+  fi
+  remover_mcp_opencode || true
+  fechar_etapa
+  printf '\n'
+  info ' Para tirar o próprio comando: uv tool uninstall clipator'
+  info ' Seu workspace e suas skills ficaram onde estavam.'
+  exit 0
+fi
 
 # ---- 1. sistema --------------------------------------------------------------
 banner
@@ -347,29 +445,47 @@ if [ "$MODELOS" = 1 ]; then
   fi
 fi
 
-# ---- 7. Claude Code e Codex ---------------------------------------------------
+# ---- 7. Claude Code, Codex e OpenCode -----------------------------------------
 if [ "$IA" = 1 ]; then
-  passo "IA (Claude Code ou Codex)"
-  if ! tem claude && ! tem codex; then
-    info "O Clipator funciona sem IA, mas fica melhor com o Claude Code ou o Codex da sua assinatura."
-    if [ "$SIM" = 1 ]; then
-      info "Para instalar depois: curl -fsSL https://claude.ai/install.sh | bash   (ou: npm install -g @openai/codex)"
-    elif perguntar "Instalar o Claude Code agora?"; then
+  passo "IA (Claude Code, Codex ou OpenCode)"
+  if ! tem claude && ! tem codex && ! tem "$OPENCODE"; then
+    info "O Clipator funciona sem IA, mas fica melhor com Claude Code, Codex ou OpenCode da sua conta."
+  fi
+  if [ "$SIM" = 1 ]; then
+    info "Depois: curl -fsSL https://claude.ai/install.sh | bash; npm install -g @openai/codex; npm install -g @opencode/cli"
+  else
+    if ! tem claude && perguntar "Instalar o Claude Code agora?"; then
       info "Instalando o Claude Code…"
-      rodar bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash' || aviso "a instalação do Claude Code falhou."
-    elif tem npm && perguntar "Instalar o Codex agora?"; then
+      rodar bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash' || aviso "a instalação do Claude Code falhou. O resto da instalação continua."
+    fi
+    if ! tem codex && tem npm && perguntar "Instalar o Codex agora?"; then
       info "Instalando o Codex…"
-      rodar npm install -g @openai/codex || aviso "a instalação do Codex falhou."
+      rodar npm install -g @openai/codex || aviso "o npm não instalou o Codex (pode ser certificado). O resto da instalação continua."
+    fi
+    if ! tem "$OPENCODE" && perguntar "Instalar o OpenCode agora?"; then
+      info "Instalando o OpenCode…"
+      if ! rodar bash -o pipefail -c 'curl -fsSL https://opencode.ai/v2/install | bash'; then
+        if tem npm; then
+          rodar npm install -g @opencode/cli || aviso "o npm não instalou o OpenCode (pode ser falha de certificado). O resto da instalação continua."
+        else
+          aviso "não consegui instalar o OpenCode (pode ser certificado). Use o binário standalone em https://opencode.ai/docs."
+        fi
+      fi
     fi
   fi
   MCP_OK=1
   rodar clipator mcp registrar || { MCP_OK=0; aviso "não consegui registrar o MCP. Rode 'clipator mcp registrar' depois."; }
-  IAS=""; tem claude && IAS="Claude Code"; tem codex && IAS="${IAS:+$IAS e }Codex"
+  # `clipator mcp registrar` já registra nos três (Claude Code, Codex e OpenCode); o código de saída cobre todos.
+  IAS=""; tem claude && IAS="Claude Code"; tem codex && IAS="${IAS:+$IAS e }Codex"; tem "$OPENCODE" && IAS="${IAS:+$IAS e }OpenCode"
   if [ -z "$IAS" ]; then marcar aviso "IA" "nenhuma instalada · opcional, funciona sem"
   elif [ "$MCP_OK" = 1 ]; then marcar ok "IA" "$IAS · MCP registrado"
-  else marcar aviso "IA" "$IAS · o MCP não foi registrado"; fi
+  else marcar aviso "IA" "$IAS · o MCP não foi registrado em todos"; fi
   tem claude && info "Para entrar na sua conta: rode 'claude' uma vez."
   tem codex && info "Para entrar na sua conta: rode 'codex login' uma vez."
+  if tem "$OPENCODE"; then
+    if opencode_logado; then info "OpenCode: login detectado."
+    else info "OpenCode: sem conta de provedor, só os modelos grátis (não precisam de conta). Para usar a conta de um provedor, rode '$OPENCODE auth login'."; fi
+  fi
 fi
 
 # ---- 8. app de desktop ---------------------------------------------------------
@@ -499,5 +615,6 @@ cat <<EOF
       clipator canal criar "Outro canal"
 
     Abra um terminal novo se o comando clipator não for encontrado.
-    Para desinstalar: clipator desinstalar && uv tool uninstall clipator
+    Para escolher o agente: Configurações → Agente (Claude Code, Codex ou OpenCode).
+    Para desinstalar: ./install.sh --desinstalar; uv tool uninstall clipator
 EOF

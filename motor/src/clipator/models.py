@@ -14,7 +14,7 @@ Formato = Literal["9:16", "1:1", "4:5", "16:9"]
 Reenquadramento = Literal["seguir-rosto", "centro", "fundo-desfocado", "dividido", "original"]
 ModoIA = Literal["sem-ia", "economico", "completo"]
 NivelIA = Literal["fixo", "assistido", "autoral"]
-Agente = Literal["claude", "codex", "nenhum"]
+Agente = Literal["claude", "codex", "opencode", "nenhum"]
 
 RESOLUCOES: dict[str, tuple[int, int]] = {
     "9:16": (1080, 1920),
@@ -273,7 +273,7 @@ class Estilo(_Base):
         "nenhuma", description="Só nos cortes longos: a vinheta do canal no começo (inicio), entre o gancho forte e o "
         "corte (depois-do-gancho) ou onde o canal mandar (canal: vinheta_posicao do canal.md)")
     direcao: DirecaoArte = Field(default_factory=DirecaoArte, description="Direção de arte: cenas animadas e layout")
-    requer_ia: bool = Field(False, description="Só funciona com a IA integrada (Claude Code ou Codex): sem ela, o render recusa. "
+    requer_ia: bool = Field(False, description="Só funciona com a IA integrada (Claude Code, Codex ou OpenCode): sem ela, o render recusa. "
                             "Todo estilo animado (com direção de arte ou template animado) fica com true, mesmo que o .md diga false")
 
     @model_validator(mode="after")
@@ -388,9 +388,9 @@ class Projeto(_Base):
 
 
 class PedidoIA(_Base):
-    """Pedido de edição feito no passo 2: vai para o Claude Code ou o Codex quando o render terminar."""
+    """Pedido de edição feito no passo 2: vai para a CLI escolhida quando o render terminar."""
 
-    agente: Literal["claude", "codex"] = "claude"
+    agente: Literal["claude", "codex", "opencode"] = "claude"
     texto: str = ""
     abrir_ao_terminar: bool = True
     enviado: str | None = Field(None, description="Lote (data-hora) da conversa aberta; vazio = ainda não enviado")

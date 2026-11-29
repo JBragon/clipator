@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-NOMES = {"claude": "Claude", "codex": "Codex"}
+NOMES = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode"}
 INTERVALO_LOG = 15.0  # de quanto em quanto tempo "ainda pensando" vira linha no log
 
 

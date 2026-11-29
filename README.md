@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-App local, open-source e gratuito que transforma um vídeo longo (link ou upload) em clips curtos e cortes, para quem tem canal de cortes. Download, transcrição, análise, corte e renderização rodam na sua máquina. A IA (Claude Code ou Codex, com o seu login) é opcional e só recebe texto.
+App local, open-source e gratuito que transforma um vídeo longo (link ou upload) em clips curtos e cortes, para quem tem canal de cortes. Download, transcrição, análise, corte e renderização rodam na sua máquina. A IA (Claude Code, Codex ou OpenCode, com o seu login) é opcional e só recebe texto.
 
 > Estado: versão 0.1, em construção. O motor (download, transcrição, candidatos, legendas, estilos, direção de arte, thumbnail, render, CLI, API e MCP), o app de desktop e o instalador de um comando já funcionam.
 
@@ -81,14 +81,14 @@ O app de desktop confere sozinho, toda vez que abre, se saiu uma versão nova no
 
 Para atualizar ou consertar a instalação, rode o mesmo comando de novo. A cada execução, ele confere cada peça (uv e Python, FFmpeg, Deno, Node.js, motor, HyperFrames, workspace, modelos, IA e app), instala só o que falta e mostra no fim uma lista "Verificação" com o estado de cada uma. O app só é baixado de novo quando sai uma versão nova (`--reinstalar-app` força o download). Tudo o que os comandos escrevem vai para `~/.clipator/instalacao.log`; `CLIPATOR_SIMPLES=1` mostra essa saída na tela, como antes.
 
-Em detalhes, o script instala o uv, o FFmpeg, o Deno, o Node.js, o motor, o HyperFrames e os modelos de transcrição e de rosto, cria o workspace em `~/Clipator`, registra o MCP no Claude Code e no Codex e baixa o app de desktop da última [release](https://github.com/JBragon/clipator/releases). De dentro de uma cópia do repositório, `./install.sh` ou `.\install.ps1` instalam o motor dessa cópia, o que serve para redes que bloqueiam o GitHub. Opções (`--sem-app`, `--sem-ia`, `--sem-modelos` e outras), manutenção e desinstalação estão em [docs/instalacao.md](docs/instalacao.md).
+Em detalhes, o script instala o uv, o FFmpeg, o Deno, o Node.js, o motor, o HyperFrames e os modelos de transcrição e de rosto, cria o workspace em `~/Clipator`, registra o MCP no Claude Code, no Codex e no OpenCode e baixa o app de desktop da última [release](https://github.com/JBragon/clipator/releases). De dentro de uma cópia do repositório, `./install.sh` ou `.\install.ps1` instalam o motor dessa cópia, o que serve para redes que bloqueiam o GitHub. Opções (`--sem-app`, `--sem-ia`, `--sem-modelos` e outras), manutenção e desinstalação estão em [docs/instalacao.md](docs/instalacao.md).
 
 ## Como funciona
 
 1. Você cola um link do YouTube ou da Twitch, ou escolhe um arquivo de vídeo.
 2. O Clipator baixa com o yt-dlp (se o YouTube pedir login, tenta sozinho com a conta do YouTube conectada num perfil do Chrome ou do Edge só do Clipator, depois com os cookies de um navegador ou de um cookies.txt das Configurações), transcreve com o faster-whisper (timestamp por palavra) e mede a energia da voz, os picos de reação e os cortes de cena. O glossário do canal (`glossario` no `canal.md`) ajuda o Whisper com os nomes próprios e corrige os que saírem errados.
 3. Heurísticas locais montam janelas que começam e terminam em frase completa e dão uma nota de 0 a 100, com o motivo.
-4. Se a IA estiver ligada, só o texto dos melhores candidatos vai para o Claude ou o Codex, que reordena e sugere títulos.
+4. Se a IA estiver ligada, só o texto dos melhores candidatos vai para o Claude, o Codex ou o OpenCode, que reordena e sugere títulos.
 5. Você escolhe os cortes, o formato (9:16, 1:1, 4:5 ou 16:9) e o estilo.
 6. O FFmpeg corta, segue o rosto, queima a legenda animada e a cartela de título fora da zona que o app da plataforma cobre (Shorts, Reels, TikTok), soma os efeitos sonoros do estilo (sintetizados no próprio computador) e entrega o MP4 com `legenda.srt`/`.vtt` e o pacote de postagem por plataforma em `postagem/`, conferido contra os limites de cada uma.
 
@@ -96,11 +96,34 @@ Tudo vira arquivo num workspace que dá para versionar com git: `canal.md`, `reg
 
 ## IA (opcional)
 
-O Clipator não usa API paga nem conta própria. Ele chama o Claude Code (`claude`) ou o Codex (`codex`) que já estão instalados e logados no seu computador, com a sua assinatura. A escolha fica em Configurações, e o instalador oferece instalar o Claude Code se você não tiver nenhum dos dois (`--sem-ia` pula essa parte).
+O Clipator não usa API paga nem conta própria. Ele chama o Claude Code (`claude`), o Codex (`codex`) ou o OpenCode (`opencode`) instalados e logados no seu computador, com a sua conta. As credenciais ficam em cada CLI, nunca no núcleo. A escolha fica em Configurações → **Agente**; o app mostra quais dos três estão instalados e logados. `--sem-ia` / `-SemIA` pula toda a parte de IA.
 
-- **Dentro do motor**, a IA só recebe texto (transcrição, títulos, regras do canal) e devolve JSON conferido por schema, sempre pelo mesmo adaptador ([motor/src/clipator/ai/adapter.py](motor/src/clipator/ai/adapter.py)). Ela reordena os candidatos, sugere títulos, frases de thumbnail e descrições, planeja as cenas da direção de arte e faz a revisão antes de publicar. Sem IA, cada etapa tem um caminho local.
-- **No app**, o painel de conversa e o terminal abrem o Claude Code ou o Codex na pasta do projeto, sem flags que pulem as permissões. Você aprova cada comando.
-- **Pelo MCP**, o Claude Code e o Codex controlam o Clipator inteiro. Depois do instalador, é só pedir: "clipa esse link no canal do podcast, estilo impacto, 5 cortes". Para registrar de novo, use `clipator mcp registrar`.
+Instalação e login:
+
+```bash
+# Claude Code
+curl -fsSL https://claude.ai/install.sh | bash   # Windows: irm https://claude.ai/install.ps1 | iex
+claude                                          # abre e faz o login uma vez
+
+# Codex
+npm install -g @openai/codex                     # Windows: npm.cmd install -g @openai/codex
+codex login
+
+# OpenCode
+curl -fsSL https://opencode.ai/v2/install | bash # Mac e Linux
+npm install -g @opencode/cli                     # Windows: npm.cmd install -g @opencode/cli
+opencode auth login
+```
+
+No Windows, use `npm.cmd`: a política padrão bloqueia `npm.ps1`. Se o npm falhar por certificado, o instalador avisa e continua; rode o comando de novo depois de resolver a rede. O OpenCode também tem binário standalone em [opencode.ai/docs](https://opencode.ai/docs) (gerenciadores de pacote não são suportados no Windows).
+
+**Privacidade no OpenCode:** o texto que a IA recebe (transcrição, títulos, regras do canal) vai para o provedor configurado no OpenCode. Nos modelos grátis, esse provedor pode ser de terceiros, com uma política de dados diferente da das assinaturas do Claude e do Codex. Confira qual modelo o OpenCode está usando antes de mandar conteúdo que você não quer compartilhar.
+
+**Sem login:** se a IA escolhida perder o login no meio de um job, o Clipator para e pergunta. Você entra de novo ou escolhe outra IA instalada. Ele nunca manda o texto para outra IA sem você escolher.
+
+- **Dentro do motor**, a IA só recebe texto (transcrição, títulos, regras do canal) e devolve JSON conferido por schema, sempre pelo mesmo adaptador ([motor/src/clipator/ai/adapter.py](motor/src/clipator/ai/adapter.py)). Ela reordena os candidatos, sugere títulos, frases de thumbnail e descrições, planeja as cenas da direção de arte e faz a revisão antes de publicar. Sem IA, cada etapa tem um caminho local. O headless do OpenCode usa `opencode run --format json` (NDJSON, sem evento `result`; o fim vem pelo código de saída).
+- **No app**, o painel de conversa e o terminal abrem o agente escolhido na pasta do projeto, sem flags que pulem as permissões. Para o OpenCode, o chat usa `opencode acp` (ACP v1). Você aprova cada comando.
+- **Pelo MCP**, os três agentes controlam o Clipator inteiro. Depois do instalador, é só pedir: "clipa esse link no canal do podcast, estilo impacto, 5 cortes". Para registrar de novo, use `clipator mcp registrar` e, só para o OpenCode, `opencode mcp add --global clipator -- clipator -w <workspace> mcp`. Para desinstalar, `clipator desinstalar` mais `.\install.ps1 -Desinstalar` (Windows) ou `./install.sh --desinstalar` (Mac/Linux) tiram o registro dos três.
 
 O Clipator vem com 13 skills embutidas (títulos, ranking, thumbnail, postagem, revisão, checagem de fatos, direção de arte, roteiro do curta e outras), ligadas por padrão: veja [docs/skills-embutidas.md](docs/skills-embutidas.md). Dá para instalar as suas ([docs/skills.md](docs/skills.md)):
 
@@ -193,7 +216,7 @@ As regras que valem para todo código:
 - A IA só recebe texto e devolve JSON por schema, sempre pelo adaptador em `motor/src/clipator/ai/adapter.py`. Nada de API paga, conta ou nuvem no núcleo.
 - O motor tem que funcionar sem IA e offline depois do download do vídeo.
 
-Quem usa Claude Code ou Codex no repositório: as instruções para agentes estão em [AGENTS.md](AGENTS.md) e as skills de desenvolvimento em [.claude/skills/](.claude/skills/README.md).
+Quem usa Claude Code, Codex ou OpenCode no repositório: as instruções para agentes estão em [AGENTS.md](AGENTS.md) e as skills de desenvolvimento em [.claude/skills/](.claude/skills/README.md).
 
 ## Licença
 
